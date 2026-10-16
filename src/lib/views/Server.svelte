@@ -2,6 +2,7 @@
   import { onMount, tick } from 'svelte';
   import { invoke } from '@tauri-apps/api/core';
   import { listen } from '@tauri-apps/api/event';
+  import { serverFocus, serverBackReq } from '../stores.js';
   import { openUrl } from '@tauri-apps/plugin-opener';
   import { t } from '../i18n/index.js';
   import Icon from '../components/Icon.svelte';
@@ -378,8 +379,14 @@
     }
   }
 
+  function goBack() {
+    openId = null;
+    serverFocus.set(null);
+  }
+
   async function openDetail(s) {
     openId = s.id;
+    serverFocus.set(s.id);
     logLines = [];
     detailAddr = '';
     detailTab = 'console';
@@ -432,7 +439,7 @@
     confirmDel = null;
     try {
       await invoke('delete_server', { id: s.id });
-      if (openId === s.id) openId = null;
+      if (openId === s.id) goBack();
       await load();
     } catch (e) {
       say(String(e), false);
@@ -442,6 +449,9 @@
   onMount(() => {
     if (!isTauri) return;
     load();
+    const unBack = serverBackReq.subscribe(() => {
+      if (openId) goBack();
+    });
     let un1 = null, un2 = null;
     (async () => {
       un1 = await listen('server-log', (e) => {
@@ -455,7 +465,7 @@
         load();
       });
     })();
-    return () => { if (un1) un1(); if (un2) un2(); };
+    return () => { if (un1) un1(); if (un2) un2(); unBack(); };
   });
 </script>
 
@@ -524,7 +534,7 @@
     <div>
       <button
         class="btn-press flex items-center gap-1 text-xs text-gray-500 hover:text-white mb-4"
-        on:click={() => (openId = null)}
+        on:click={() => goBack()}
       >
         <Icon name="chevL" size={14} /> {$t('create.back')}
       </button>
@@ -580,32 +590,37 @@
             <Icon name="upload" size={13} /> {$t('server.connect')}
           </button>
         </div>
-        <div class="flex items-center gap-1 px-4 border-t border-[#222]">
-          {#each [['console', $t('server.console')], ['chat', $t('server.chat')], ['files', $t('server.files')], ['settings', $t('settings.title')]] as [id, label]}
-            <button
-              class="px-3 py-2.5 text-xs font-semibold border-b-2 -mb-px
-                {detailTab === id ? 'text-white border-[#00ff88]' : 'text-gray-500 border-transparent hover:text-white'}"
-              on:click={() => (detailTab = id)}
-            >
-              {label}
-            </button>
-          {/each}
-          <div class="flex-1"></div>
-          {#if logSearchOpen}
-            <input
-              class="my-1.5 px-2.5 py-1 w-40 bg-[#0a0a0a] border border-[#2a2a2a] rounded-lg text-xs text-white outline-none focus:border-[#00ff88] placeholder:text-gray-600"
-              placeholder={$t('library.search')}
-              bind:value={logSearch}
-            />
-          {:else}
-            <button
-              class="btn-press flex items-center gap-1.5 px-2.5 py-1.5 text-xs text-gray-400 hover:text-white"
-              on:click={() => (logSearchOpen = true)}
-            >
-              <Icon name="search" size={13} /> {$t('server.search')}
-            </button>
-          {/if}
-        </div>
+        <div class="flex border-t border-[#222]">
+          <nav class="w-40 shrink-0 border-r border-[#222] p-2 space-y-0.5">
+            {#each [['console', $t('server.console'), 'monitor'], ['chat', $t('server.chat'), 'users'], ['files', $t('server.files'), 'package'], ['settings', $t('settings.title'), 'sliders']] as [id, label, icon]}
+              <button
+                class="nav-item w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-semibold
+                  {detailTab === id ? 'bg-[#00ff88]/15 text-[#00ff88]' : 'text-gray-400 hover:text-white hover:bg-[#1f1f1f]'}"
+                on:click={() => (detailTab = id)}
+              >
+                <Icon name={icon} size={15} />
+                <span class="truncate">{label}</span>
+              </button>
+            {/each}
+            <div class="pt-2">
+              {#if logSearchOpen}
+                <input
+                  class="w-full px-2.5 py-1.5 bg-[#0a0a0a] border border-[#2a2a2a] rounded-lg text-xs text-white outline-none focus:border-[#00ff88] placeholder:text-gray-600"
+                  placeholder={$t('library.search')}
+                  bind:value={logSearch}
+                />
+              {:else}
+                <button
+                  class="btn-press w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs text-gray-400 hover:text-white"
+                  on:click={() => (logSearchOpen = true)}
+                >
+                  <Icon name="search" size={15} />
+                  <span>{$t('server.search')}</span>
+                </button>
+              {/if}
+            </div>
+          </nav>
+          <div class="flex-1 min-w-0">
         {#if detailTab === 'console'}
           <pre bind:this={logBox} class="text-[11px] font-mono text-gray-300 whitespace-pre-wrap break-all h-[46vh] overflow-y-auto p-4 bg-black">{#each shownLines as line}<span>{line || ' '}</span>{'\n'}{/each}</pre>
           <div class="flex items-center gap-2 px-3 py-2 border-t border-[#222] bg-black">
@@ -775,6 +790,8 @@
             {/if}
           </div>
         {/if}
+          </div>
+      </div>
       </div>
       <div class="flex items-center gap-3 mt-4 flex-wrap">
         <div class="flex-1"></div>
