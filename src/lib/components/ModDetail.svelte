@@ -83,7 +83,7 @@
   >
     <Icon name="chevL" size={14} /> {$t('create.back')}
   </button>
-  <div class="anim-modal bg-[#141414] border border-[#2a2a2a] rounded-xl max-w-3xl shadow-2xl">
+  <div class="anim-modal bg-[#141414] border border-[#2a2a2a] rounded-xl shadow-2xl">
     <div class="p-5 sm:p-6">
       <div class="flex gap-4">
         {#if details?.icon_url}
