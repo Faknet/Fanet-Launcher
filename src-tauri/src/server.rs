@@ -716,7 +716,6 @@ async fn start_inner(
     state: &ServerState,
     id: &str,
 ) -> Result<(), String> {
-    use std::io::Write as _;
     use tauri::Emitter as _;
 
     let servers = read_servers(&app)?;
@@ -768,44 +767,52 @@ async fn start_inner(
     if let Some(stdin) = stdin {
         state.stdins.lock().map_err(|_| "kilit alinamadi")?.insert(s.id.clone(), stdin);
     }
-    // Cikti pompasi: dosyaya yaz + UI'a event
+    // Cikti pompasi: dosyaya yaz + UI'a event (stdout/stderr AYRI thread —
+    // tek threadde sirayla okumak pipe acikken bloklanir, canli akis olurdu)
     let app_ev = app.clone();
     let sid = s.id.clone();
     let mut out = child.stdout.take();
     let mut err = child.stderr.take();
-    std::thread::spawn(move || {
-        use std::io::{BufRead as _, BufReader};
-        let mut log = fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(dir.join("server.log"))
-            .ok();
-        let mut send = |line: &str| {
-            if let Some(f) = log.as_mut() {
-                let _ = writeln!(f, "{line}");
-            }
-            let _ = app_ev.emit("server-log", (sid.clone(), line.to_string()));
-        };
-        // stdout + stderr sirali oku (stderr az olur, once onu bosalt)
-        if let Some(e) = err.take() {
-            for line in BufReader::new(e).lines().map_while(Result::ok) {
-                send(&line);
-            }
-        }
-        if let Some(o) = out.take() {
-            for line in BufReader::new(o).lines().map_while(Result::ok) {
-                send(&line);
-            }
-        }
-        let _ = app_ev.emit("server-exit", sid.clone());
-        let _ = fs::remove_file(dir.join("last.pid"));
-    });
+    if let Some(o) = out.take() {
+        let a = app_ev.clone();
+        let id = sid.clone();
+        let lp = dir.join("server.log");
+        std::thread::spawn(move || pump_stream(o, a, id, lp));
+    }
+    if let Some(e) = err.take() {
+        let a = app_ev.clone();
+        let id = sid.clone();
+        let lp = dir.join("server.log");
+        std::thread::spawn(move || pump_stream(e, a, id, lp));
+    }
     // Child'i thread'e devret (monitor cikisi bekler — drop EDILMEMELI)
     std::thread::spawn(move || {
         let _ = child.wait();
+        let _ = app_ev.emit("server-exit", sid.clone());
+        let _ = fs::remove_file(dir.join("last.pid"));
     });
     drop(log_file);
     Ok(())
+}
+
+/// Tek akisi satir satir dosyaya + event'e pompar.
+fn pump_stream<R>(stream: R, app: tauri::AppHandle, sid: String, logpath: PathBuf)
+where
+    R: std::io::Read + Send + 'static,
+{
+    use std::io::{BufRead as _, BufReader, Write as _};
+    use tauri::Emitter as _;
+    let mut log = fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&logpath)
+        .ok();
+    for line in BufReader::new(stream).lines().map_while(Result::ok) {
+        if let Some(f) = log.as_mut() {
+            let _ = writeln!(f, "{line}");
+        }
+        let _ = app.emit("server-log", (sid.clone(), line));
+    }
 }
 
 /// Konsola tek satir komut yazar (`stop` dahil hepsi buradan gecer).
