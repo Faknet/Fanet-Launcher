@@ -470,6 +470,7 @@
 </script>
 
 <div class="p-6">
+  {#if !open}
   <div class="flex items-center gap-2.5 mb-4 flex-wrap">
     <h2 class="text-xl font-bold text-white">{$t('nav.server')}</h2>
     <span class="text-xs text-gray-500">{servers.length} {$t('server.servers')}</span>
@@ -511,6 +512,7 @@
       <Icon name="plus" size={15} /> {$t('server.new')}
     </button>
   </div>
+  {/if}
 
   {#if msg}
     <p class="text-xs mb-2 {msgOk ? 'text-[#00ff88]' : 'text-red-400'}">{msg}</p>
@@ -532,12 +534,6 @@
   {#if open}
     {@const s = open}
     <div>
-      <button
-        class="btn-press flex items-center gap-1 text-xs text-gray-500 hover:text-white mb-4"
-        on:click={() => goBack()}
-      >
-        <Icon name="chevL" size={14} /> {$t('create.back')}
-      </button>
       <div class="bg-[#1a1a1a] border border-[#2a2a2a] rounded-xl overflow-hidden">
         <div class="flex items-center gap-2.5 px-4 py-3 flex-wrap">
           <span class="w-2.5 h-2.5 rounded-full shrink-0 {running[s.id] ? 'bg-[#00ff88] animate-pulse' : 'bg-gray-600'}"></span>
