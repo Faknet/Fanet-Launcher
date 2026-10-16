@@ -889,7 +889,7 @@
               </div>
               <div>
                 <div class="text-[10px] text-gray-500">{$t('server.ram')}</div>
-                <div class="text-white text-sm font-bold">{st?.ram_mb != null ? `${(st.ram_mb / 1024).toFixed(1)} GB` : '—'}</div>
+                <div class="text-white text-sm font-bold">{s.ram_mb ? `${+(s.ram_mb / 1024).toFixed(s.ram_mb % 1024 ? 1 : 0)} GB` : '—'}</div>
                 <div class="h-1 mt-1 rounded bg-[#2a2a2a]"></div>
               </div>
               <div>
