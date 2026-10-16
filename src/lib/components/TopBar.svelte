@@ -83,8 +83,8 @@
 
 <svelte:window on:click={() => (showLang = false)} on:keydown={onWindowKey} />
 
-<header class="h-14 flex items-center gap-2 px-3 shrink-0 select-none">
-  <div class="flex items-center gap-2 pr-1 transition-transform duration-300 {$serverFocus ? 'translate-x-10' : ''}">
+<header class="h-14 flex items-center gap-2 pl-1 pr-3 shrink-0 select-none">
+  <div class="flex items-center gap-1.5 transition-transform duration-300 {$serverFocus ? 'translate-x-2' : ''}">
     {#if $serverFocus}
       <button
         class="btn-press w-8 h-8 rounded-lg text-gray-400 hover:text-white hover:bg-[#1f1f1f] flex items-center justify-center shrink-0"
@@ -99,6 +99,7 @@
     </span>
     <span class="font-bold text-white text-[17px] tracking-tight">Fanet</span>
   </div>
+  {#if !$serverFocus}
   <div class="flex items-center gap-0.5 ml-1">
     <button
       class="btn-press w-8 h-8 rounded text-gray-500 hover:text-white hover:bg-[#1f1f1f] disabled:opacity-30 flex items-center justify-center"
@@ -117,6 +118,7 @@
       <Icon name="chevR" size={17} />
     </button>
   </div>
+  {/if}
   <div class="flex items-center gap-2 text-white font-semibold h-full" data-tauri-drag-region on:mousedown={startDrag}>
     <span>
       {#if $view === 'library'}{$t('nav.library')}
