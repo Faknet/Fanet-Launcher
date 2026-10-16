@@ -2,7 +2,6 @@
   import '../app.css';
   import Sidebar from '$lib/components/Sidebar.svelte';
   import TopBar from '$lib/components/TopBar.svelte';
-  import AccountPanel from '$lib/components/AccountPanel.svelte';
   import Library from '$lib/views/Library.svelte';
   import Instance from '$lib/views/Instance.svelte';
   import Profiles from '$lib/views/Profiles.svelte';
@@ -15,7 +14,7 @@
   import Screenshots from '$lib/views/Screenshots.svelte';
   import Server from '$lib/views/Server.svelte';
   import Icon from '$lib/components/Icon.svelte';
-  import { view, loadProfiles, loadSettings, loadJavas, refreshAuth, showNews, settingsOpen, runningIds, mergeProfile, toast, showToast, setupDone, createOpen, serverFocus } from '$lib/stores.js';
+  import { view, loadProfiles, loadSettings, loadJavas, refreshAuth, settingsOpen, runningIds, mergeProfile, toast, showToast, setupDone, createOpen, serverFocus } from '$lib/stores.js';
   import { t } from '$lib/i18n/index.js';
   import { onMount } from 'svelte';
   import { listen } from '@tauri-apps/api/event';
@@ -66,9 +65,6 @@
         <ComingSoon />
       {/if}
       </main>
-      {#if $showNews}
-        <AccountPanel />
-      {/if}
     </div>
   </div>
 </div>
