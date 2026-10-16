@@ -385,6 +385,42 @@ fn jvm_ram_args(ram_mb: u64) -> (String, String) {
     (format!("-Xms{min}M"), format!("-Xmx{max}M"))
 }
 
+/// Ikonu 64x64 PNG'ye cevirir (piksel gorunum icin Nearest).
+fn normalize_icon(bytes: &[u8]) -> Result<Vec<u8>, String> {
+    if bytes.len() > 2 * 1024 * 1024 {
+        return Err("dosya cok buyuk (2 MB sinir)".into());
+    }
+    let img = image::load_from_memory(bytes).map_err(|_| "gecersiz resim".to_string())?;
+    let img = img.resize_exact(64, 64, image::imageops::FilterType::Nearest);
+    let mut out = Vec::new();
+    img.write_to(&mut std::io::Cursor::new(&mut out), image::ImageFormat::Png)
+        .map_err(|e| format!("kodlanamadi: {e}"))?;
+    Ok(out)
+}
+
+/// Sunucu ikonu secer (64x64'e cevrilir, server-icon.png yazilir).
+#[tauri::command]
+pub async fn pick_server_icon(app: tauri::AppHandle, id: String) -> Result<(), String> {
+    let dir = server_dir(&app, &id)?;
+    if !dir.is_dir() {
+        return Err("sunucu bulunamadi".into());
+    }
+    let picked = tokio::task::spawn_blocking(|| {
+        rfd::FileDialog::new()
+            .add_filter("Resim (.png, .jpg)", &["png", "jpg", "jpeg"])
+            .pick_file()
+    })
+    .await
+    .map_err(|e| format!("dosya secme acilamadi: {e}"))?;
+    let Some(path) = picked else {
+        return Err("iptal".into());
+    };
+    let bytes = fs::read(&path).map_err(|e| format!("dosya okunamadi: {e}"))?;
+    let png = normalize_icon(&bytes)?;
+    fs::write(dir.join("server-icon.png"), png).map_err(|e| format!("kaydedilemedi: {e}"))?;
+    Ok(())
+}
+
 /// Kismi inmis cekirdegi sil (bozuk jar ile baslatmayi engeller).
 fn clear_partial_jar(app: &tauri::AppHandle, id: &str) {
     if let Ok(dir) = server_dir(app, id) {
@@ -1067,5 +1103,22 @@ mod tests {
     fn ram_args() {
         assert_eq!(jvm_ram_args(4096), ("-Xms2048M".into(), "-Xmx4096M".into()));
         assert_eq!(jvm_ram_args(512), ("-Xms512M".into(), "-Xmx512M".into()));
+    }
+
+    fn test_png(w: u32, h: u32) -> Vec<u8> {
+        let img = image::RgbaImage::from_pixel(w, h, image::Rgba([128, 0, 0, 255]));
+        let mut buf = Vec::new();
+        img.write_to(&mut std::io::Cursor::new(&mut buf), image::ImageFormat::Png)
+            .unwrap();
+        buf
+    }
+
+    #[test]
+    fn icon_resize() {
+        let big = test_png(128, 64);
+        let out = normalize_icon(&big).unwrap();
+        let dec = image::load_from_memory(&out).unwrap();
+        assert_eq!((dec.width(), dec.height()), (64, 64));
+        assert!(normalize_icon(b"degil-png").is_err());
     }
 }
