@@ -299,6 +299,29 @@ struct FillDownload {
     checksums: HashMap<String, String>,
 }
 
+/// server.properties dosyasini sihirbaz secimlerinden yazar.
+fn write_server_properties(dir: &std::path::Path, s: &GameServer) -> Result<(), String> {
+    let motd = if s.motd.trim().is_empty() {
+        "Fanet Sunucusu".to_string()
+    } else {
+        s.motd.trim().to_string()
+    };
+    let text = format!(
+        "# Fanet tarafindan olusturuldu\nmotd={motd}\nmax-players={}\n\
+         online-mode={}\ndifficulty={}\ngamemode={}\npvp={}\n\
+         view-distance={}\nserver-port=25565\n",
+        s.max_players,
+        s.online_mode,
+        s.difficulty,
+        s.gamemode,
+        s.pvp,
+        s.view_distance,
+    );
+    fs::write(dir.join("server.properties"), text)
+        .map_err(|e| format!("dosya yazilamadi: {e}"))?;
+    Ok(())
+}
+
 fn to_hex(bytes: &[u8]) -> String {
     const H: &[u8; 16] = b"0123456789abcdef";
     let mut s = String::with_capacity(bytes.len() * 2);
@@ -344,6 +367,8 @@ pub async fn download_server(app: tauri::AppHandle, id: String) -> Result<(), St
         _ => download_paper(&app, &mut servers[pos]).await?,
     }
     write_servers(&app, &servers)?;
+    let dir = server_dir(&app, &servers[pos].id)?;
+    write_server_properties(&dir, &servers[pos])?;
     // Ilk kurulumda eula=false yaz (UI onayi olmadan baslamaz)
     let eula = server_dir(&app, &servers[pos].id)?.join("eula.txt");
     if !eula.exists() {
@@ -991,5 +1016,34 @@ mod tests {
         assert_eq!(s.cpu, 2);
         assert_eq!(s.max_players, 20);
         assert!(s.online_mode);
+    }
+
+    #[test]
+    fn props_content() {
+        let s = GameServer {
+            id: "a".into(),
+            name: "b".into(),
+            version: "1.21".into(),
+            kind: "paper".into(),
+            launch_args: Vec::new(),
+            created_at: 0,
+            ram_mb: 2048,
+            cpu: 2,
+            motd: "Selam".into(),
+            max_players: 30,
+            online_mode: false,
+            difficulty: "normal".into(),
+            gamemode: "survival".into(),
+            pvp: true,
+            view_distance: 10,
+        };
+        let dir = std::env::temp_dir().join("fanet-test-props");
+        let _ = std::fs::create_dir_all(&dir);
+        write_server_properties(&dir, &s).unwrap();
+        let text = std::fs::read_to_string(dir.join("server.properties")).unwrap();
+        assert!(text.contains("motd=Selam"));
+        assert!(text.contains("max-players=30"));
+        assert!(text.contains("online-mode=false"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
