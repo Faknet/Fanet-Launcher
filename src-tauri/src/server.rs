@@ -30,6 +30,7 @@ pub struct GameServer {
     /// Ozel baslatma argumanlari (forge unix_args; bos = klasik `-jar server.jar`)
     #[serde(default)]
     pub launch_args: Vec<String>,
+    #[serde(default)]
     pub created_at: i64,
     #[serde(default = "default_ram")]
     pub ram_mb: u64,
@@ -297,21 +298,44 @@ struct FillDownload {
     checksums: HashMap<String, String>,
 }
 
+/// server.properties icin tek satirlik temiz metin (satir enjeksiyonu engeli).
+fn clean_motd(raw: &str) -> String {
+    raw.lines()
+        .next()
+        .unwrap_or("")
+        .trim()
+        .replace('=', "-")
+        .chars()
+        .take(64)
+        .collect()
+}
+
+/// Allowlist disi degeri varsayilana dusurur.
+fn sanitize_choice<'a>(v: &str, allowed: &[&'a str], fallback: &'a str) -> String {
+    let low = v.trim().to_lowercase();
+    if allowed.contains(&low.as_str()) {
+        low
+    } else {
+        fallback.to_string()
+    }
+}
+
 /// server.properties dosyasini sihirbaz secimlerinden yazar.
 fn write_server_properties(dir: &std::path::Path, s: &GameServer) -> Result<(), String> {
-    let motd = if s.motd.trim().is_empty() {
-        "Fanet Sunucusu".to_string()
-    } else {
-        s.motd.trim().to_string()
-    };
+    let motd = clean_motd(&s.motd);
+    let motd = if motd.is_empty() { "Fanet Sunucusu".into() } else { motd };
+    let difficulty = sanitize_choice(&s.difficulty, &["peaceful", "easy", "normal", "hard"], "normal");
+    let gamemode = sanitize_choice(
+        &s.gamemode,
+        &["survival", "creative", "adventure", "spectator"],
+        "survival",
+    );
     let text = format!(
         "# Fanet tarafindan olusturuldu\nmotd={motd}\nmax-players={}\n\
-         online-mode={}\ndifficulty={}\ngamemode={}\npvp={}\n\
+         online-mode={}\ndifficulty={difficulty}\ngamemode={gamemode}\npvp={}\n\
          view-distance={}\nserver-port=25565\n",
         s.max_players,
         s.online_mode,
-        s.difficulty,
-        s.gamemode,
         s.pvp,
         s.view_distance,
     );
@@ -358,7 +382,6 @@ pub async fn download_server(app: tauri::AppHandle, id: String) -> Result<(), St
         return Err("gecersiz surum".into());
     }
     let kind = server_kind(&servers[pos]).to_string();
-    clear_partial_jar(&app, &id);
     match kind.as_str() {
         "vanilla" => download_vanilla(&app, &mut servers[pos]).await?,
         "fabric" => download_fabric(&app, &mut servers[pos]).await?,
@@ -419,11 +442,18 @@ pub async fn pick_server_icon(app: tauri::AppHandle, id: String) -> Result<(), S
     Ok(())
 }
 
-/// Kismi inmis cekirdegi sil (bozuk jar ile baslatmayi engeller).
-fn clear_partial_jar(app: &tauri::AppHandle, id: &str) {
-    if let Ok(dir) = server_dir(app, id) {
-        let _ = fs::remove_file(dir.join("server.jar"));
+/// .part dosyasini dogrula ve server.jar yap (basarisizsa eski jar korunur).
+fn promote_jar(dir: &PathBuf, sha256: Option<&str>) -> Result<(), String> {
+    let part = dir.join("server.jar.part");
+    if let Some(want) = sha256 {
+        let got = sha256_of(&part).unwrap_or_default();
+        if got != want.to_lowercase() {
+            let _ = fs::remove_file(&part);
+            return Err("cekirdek SHA256 uyusmuyor".into());
+        }
     }
+    fs::rename(&part, dir.join("server.jar")).map_err(|e| format!("tasinamadi: {e}"))?;
+    Ok(())
 }
 
 /// Paper: Fill v3'ten son kararli build (eski surumler dahil). SHA256 dogrulamali.
@@ -451,15 +481,10 @@ async fn download_paper(app: &tauri::AppHandle, s: &mut GameServer) -> Result<()
         return Err("gecersiz dosya adi".into());
     }
     let url = dl.url.clone().filter(|u| !u.is_empty()).ok_or("indirme adresi yok")?;
-    let dest = dir.join("server.jar");
-    crate::minecraft::dl_retry(&url, &dest).await?;
-    if let Some(want) = dl.checksums.get("sha256") {
-        let got = sha256_of(&dest).unwrap_or_default();
-        if got != want.to_lowercase() {
-            let _ = fs::remove_file(&dest);
-            return Err("cekirdek SHA256 uyusmuyor".into());
-        }
-    }
+    let part = dir.join("server.jar.part");
+    let _ = fs::remove_file(&part);
+    crate::minecraft::dl_retry(&url, &part).await?;
+    promote_jar(&dir, dl.checksums.get("sha256").map(|s| s.as_str()))?;
     s.launch_args.clear();
     Ok(())
 }
@@ -472,15 +497,17 @@ async fn download_vanilla(app: &tauri::AppHandle, s: &mut GameServer) -> Result<
     if pkg.downloads.server.url.is_empty() {
         return Err("bu surumde sunucu jar'i yok".into());
     }
-    let dest = dir.join("server.jar");
-    crate::minecraft::dl_retry(&pkg.downloads.server.url, &dest).await?;
+    let part = dir.join("server.jar.part");
+    let _ = fs::remove_file(&part);
+    crate::minecraft::dl_retry(&pkg.downloads.server.url, &part).await?;
     if !pkg.downloads.server.sha1.is_empty() {
-        let got = crate::minecraft::sha1_of(&dest).unwrap_or_default();
+        let got = crate::minecraft::sha1_of(&part).unwrap_or_default();
         if got != pkg.downloads.server.sha1 {
-            let _ = fs::remove_file(&dest);
+            let _ = fs::remove_file(&part);
             return Err("sunucu SHA1 uyusmuyor".into());
         }
     }
+    fs::rename(&part, dir.join("server.jar")).map_err(|e| format!("tasinamadi: {e}"))?;
     s.launch_args.clear();
     Ok(())
 }
@@ -518,7 +545,10 @@ async fn download_fabric(app: &tauri::AppHandle, s: &mut GameServer) -> Result<(
         s.version
     );
     let dir = server_dir(app, &s.id)?;
-    crate::minecraft::dl_retry(&url, &dir.join("server.jar")).await?;
+    let part = dir.join("server.jar.part");
+    let _ = fs::remove_file(&part);
+    crate::minecraft::dl_retry(&url, &part).await?;
+    fs::rename(&part, dir.join("server.jar")).map_err(|e| format!("tasinamadi: {e}"))?;
     s.launch_args.clear();
     Ok(())
 }
@@ -1058,8 +1088,9 @@ mod tests {
 
     #[test]
     fn servers_json_defaults() {
+        // Plan vektorunun harfi harfine hali (created_at YOK)
         let s: GameServer = serde_json::from_str(
-            r#"{"id":"a","name":"b","version":"1.21","created_at":0}"#,
+            r#"{"id":"a","name":"b","version":"1.21"}"#,
         )
         .unwrap();
         assert_eq!(s.ram_mb, 2048);
@@ -1098,6 +1129,20 @@ mod tests {
     }
 
     #[test]
+    fn props_sanitize() {
+        assert_eq!(clean_motd("a\nserver-port=1234\r\nb"), "a");
+        assert_eq!(clean_motd("  Selam  "), "Selam");
+        assert_eq!(
+            sanitize_choice("HARD", &["peaceful", "easy", "normal", "hard"], "normal"),
+            "hard"
+        );
+        assert_eq!(
+            sanitize_choice("x", &["peaceful", "easy", "normal", "hard"], "normal"),
+            "normal"
+        );
+    }
+
+    #[test]
     fn ram_args() {
         assert_eq!(jvm_ram_args(4096), ("-Xms2048M".into(), "-Xmx4096M".into()));
         assert_eq!(jvm_ram_args(512), ("-Xms512M".into(), "-Xmx512M".into()));
@@ -1118,5 +1163,26 @@ mod tests {
         let dec = image::load_from_memory(&out).unwrap();
         assert_eq!((dec.width(), dec.height()), (64, 64));
         assert!(normalize_icon(b"degil-png").is_err());
+    }
+
+    #[test]
+    fn promote_keeps_old_on_bad_hash() {
+        use std::io::Write as _;
+        let dir = std::env::temp_dir().join("fanet-test-promote");
+        let _ = std::fs::create_dir_all(&dir);
+        std::fs::write(dir.join("server.jar"), b"eski-saglam").unwrap();
+        std::fs::write(dir.join("server.jar.part"), b"yeni-bozuk").unwrap();
+        assert!(promote_jar(&dir, Some("0000")).is_err());
+        assert_eq!(
+            std::fs::read(dir.join("server.jar")).unwrap(),
+            b"eski-saglam"
+        );
+        std::fs::write(dir.join("server.jar.part"), b"yeni-iyi").unwrap();
+        assert!(promote_jar(&dir, None).is_ok());
+        assert_eq!(
+            std::fs::read(dir.join("server.jar")).unwrap(),
+            b"yeni-iyi"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
