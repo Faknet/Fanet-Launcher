@@ -360,6 +360,7 @@ pub async fn download_server(app: tauri::AppHandle, id: String) -> Result<(), St
         return Err("gecersiz surum".into());
     }
     let kind = server_kind(&servers[pos]).to_string();
+    clear_partial_jar(&app, &id);
     match kind.as_str() {
         "vanilla" => download_vanilla(&app, &mut servers[pos]).await?,
         "fabric" => download_fabric(&app, &mut servers[pos]).await?,
@@ -375,6 +376,20 @@ pub async fn download_server(app: tauri::AppHandle, id: String) -> Result<(), St
         let _ = fs::write(&eula, "# EULA onayi icin uygulamadan onaylayin\n# https://aka.ms/MinecraftEULA\neula=false\n");
     }
     Ok(())
+}
+
+/// Baslatma RAM argumanlari: min = yari (en az 512), max = secilen.
+fn jvm_ram_args(ram_mb: u64) -> (String, String) {
+    let max = ram_mb.max(512);
+    let min = (max / 2).max(512);
+    (format!("-Xms{min}M"), format!("-Xmx{max}M"))
+}
+
+/// Kismi inmis cekirdegi sil (bozuk jar ile baslatmayi engeller).
+fn clear_partial_jar(app: &tauri::AppHandle, id: &str) {
+    if let Ok(dir) = server_dir(app, id) {
+        let _ = fs::remove_file(dir.join("server.jar"));
+    }
 }
 
 /// Paper: Fill v3'ten son kararli build (eski surumler dahil). SHA256 dogrulamali.
@@ -664,11 +679,12 @@ async fn start_inner(
     let log_path = dir.join("server.log");
     let log_file = fs::File::create(&log_path).map_err(|e| format!("log acilamadi: {e}"))?;
     let mut cmd = std::process::Command::new(&java.path);
+    let (xms, xmx) = jvm_ram_args(s.ram_mb);
     if s.launch_args.is_empty() {
-        cmd.args(["-Xms1G", "-Xmx2G", "-jar", "server.jar", "nogui"]);
+        cmd.args([xms, xmx, "-jar".into(), "server.jar".into(), "nogui".into()]);
     } else {
         // Forge: installer'in urettigi arguman dosyalari
-        cmd.args(["-Xms1G", "-Xmx2G"]).args(&s.launch_args);
+        cmd.args([xms, xmx]).args(&s.launch_args);
     }
     cmd.current_dir(&dir)
         .stdin(std::process::Stdio::piped())
@@ -1045,5 +1061,11 @@ mod tests {
         assert!(text.contains("max-players=30"));
         assert!(text.contains("online-mode=false"));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn ram_args() {
+        assert_eq!(jvm_ram_args(4096), ("-Xms2048M".into(), "-Xmx4096M".into()));
+        assert_eq!(jvm_ram_args(512), ("-Xms512M".into(), "-Xmx512M".into()));
     }
 }
