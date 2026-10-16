@@ -73,7 +73,7 @@ fn default_view_distance() -> u32 {
     10
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Default)]
 pub struct ServerOpts {
     #[serde(default = "default_ram")]
     pub ram_mb: u64,
@@ -93,6 +93,9 @@ pub struct ServerOpts {
     pub pvp: bool,
     #[serde(default = "default_view_distance")]
     pub view_distance: u32,
+    /// 64x64'e cevrilecek ikon baytı (PNG/JPG)
+    #[serde(default)]
+    pub icon: Option<Vec<u8>>,
 }
 
 fn server_kind(s: &GameServer) -> &str {
@@ -240,17 +243,7 @@ pub fn create_server(
         "vanilla" | "fabric" | "forge" | "paper" => kind.unwrap_or_else(|| "paper".into()),
         _ => return Err("gecersiz tur (paper/vanilla/fabric/forge)".into()),
     };
-    let o = opts.unwrap_or(ServerOpts {
-        ram_mb: default_ram(),
-        cpu: default_cpu(),
-        motd: String::new(),
-        max_players: default_max_players(),
-        online_mode: true,
-        difficulty: default_difficulty(),
-        gamemode: default_gamemode(),
-        pvp: true,
-        view_distance: default_view_distance(),
-    });
+    let o = opts.unwrap_or_default();
     let ram_mb = o.ram_mb.clamp(512, 131072);
     let cpu = o.cpu.clamp(1, 64);
     let max_players = o.max_players.clamp(1, 1000);
@@ -278,6 +271,11 @@ pub fn create_server(
     };
     fs::create_dir_all(server_dir(&app, &s.id)?)
         .map_err(|e| format!("klasor olusturulamadi: {e}"))?;
+    if let Some(icon_bytes) = o.icon {
+        let png = normalize_icon(&icon_bytes)?;
+        fs::write(server_dir(&app, &s.id)?.join("server-icon.png"), png)
+            .map_err(|e| format!("ikon kaydedilemedi: {e}"))?;
+    }
     servers.push(s.clone());
     write_servers(&app, &servers)?;
     Ok(s)
