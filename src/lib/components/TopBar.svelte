@@ -119,7 +119,7 @@
     </button>
   </div>
   {/if}
-  <div class="flex items-center gap-2 text-white font-semibold h-full" data-tauri-drag-region on:mousedown={startDrag}>
+  <div class="flex items-center gap-2 text-white font-semibold h-full {$serverFocus ? 'ml-3' : ''}" data-tauri-drag-region on:mousedown={startDrag}>
     <span>
       {#if $view === 'library'}{$t('nav.library')}
       {:else if $view === 'instance'}{$selectedInstance ? $selectedInstance.name : $t('nav.library')}
