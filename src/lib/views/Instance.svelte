@@ -4,6 +4,7 @@
   import { selectedInstance, view, account, launchProfile, settings, confirmDelete, removeProfile, runningIds, showToast } from '../stores.js';
   import { t } from '../i18n/index.js';
   import Icon from '../components/Icon.svelte';
+  import OfflineName from '../components/OfflineName.svelte';
 
   let tab = 'content';
   let mods = [];
@@ -18,6 +19,8 @@
   let logBox = null;
   let status = '';
   let launching = false;
+  let nameOpen = false;
+  let offlineName = '';
   let busyFile = null;
   let backups = [];
   let backupBusy = false;
@@ -265,9 +268,22 @@
     status = '';
     if (!p) return;
     if (!$account) {
-      status = $t('launch.needLogin');
+      // Microsoft girişi yoksa isim sor; korsan (offline) sunucular böyle girilir
+      offlineName = localStorage.getItem('fanet-name') || '';
+      nameOpen = true;
       return;
     }
+    await doLaunch($account.name);
+  }
+
+  async function confirmName(name) {
+    nameOpen = false;
+    if (!name) return;
+    localStorage.setItem('fanet-name', name);
+    await doLaunch(name);
+  }
+
+  async function doLaunch(username) {
     launching = true;
     try {
       if (isTauri) {
@@ -278,7 +294,7 @@
           await invoke('download_minecraft', { version: p.version, manifestUrl: entry.url });
         }
       }
-      const res = await launchProfile(p, $account.name);
+      const res = await launchProfile(p, username);
       status = `pid ${res.pid}`;
       if (isTauri && $settings.close_on_launch) {
         try {
@@ -680,3 +696,10 @@
   {/if}
 </div>
 {/if}
+
+<OfflineName
+  open={nameOpen}
+  bind:value={offlineName}
+  onCancel={() => (nameOpen = false)}
+  onConfirm={confirmName}
+/>
