@@ -317,26 +317,6 @@
           {$t('account.loginMs')}
         </button>
       {/if}
-      <label class="block text-sm text-gray-400 mb-1">{$t('settings.clientId')}</label>
-      <input
-        class="w-full px-3 py-2 mb-2 bg-[#1a1a1a] border border-[#2a2a2a] rounded-xl text-white text-sm font-mono outline-none focus:border-[#00ff88]"
-        bind:value={draft.client_id} />
-      <p class="text-xs text-gray-500 mb-4">{$t('settings.clientIdNote')}</p>
-      <label class="block text-sm text-gray-400 mb-1">{$t('settings.cfApiKey')}</label>
-      <input
-        class="w-full px-3 py-2 mb-2 bg-[#1a1a1a] border border-[#2a2a2a] rounded-xl text-white text-sm font-mono outline-none focus:border-[#00ff88]"
-        bind:value={draft.cf_api_key} />
-      <p class="text-xs text-gray-500 mb-4">{$t('settings.cfApiKeyNote')}</p>
-      <label class="block text-sm text-gray-400 mb-1">{$t('settings.discord')}</label>
-      <input
-        class="w-full px-3 py-2 mb-2 bg-[#1a1a1a] border border-[#2a2a2a] rounded-xl text-white text-sm font-mono outline-none focus:border-[#00ff88]"
-        bind:value={draft.discord_app_id} />
-      <p class="text-xs text-gray-500 mb-4">{$t('settings.discordNote')}</p>
-      <button class="px-4 py-2 bg-white text-black rounded-xl text-sm font-semibold hover:bg-[#00ff88] btn-press" on:click={save}>
-        {$t('settings.save')}
-      </button>
-      {#if savedTick}<span class="ml-3 text-sm text-[#00ff88]">{$t('settings.saved')}</span>{/if}
-      {#if $settingsError}<p class="text-red-400 text-sm mt-3">{$settingsError}</p>{/if}
 
     {:else if section === 'social'}
       <h2 class="text-xl font-bold text-white">{$t('settings.social')}</h2>

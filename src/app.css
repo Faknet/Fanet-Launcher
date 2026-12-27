@@ -1,0 +1,110 @@
+@import "tailwindcss";
+
+/* Tiklanabilir herseyde el imleci */
+button,
+a,
+select,
+summary,
+[role='button'] {
+  cursor: pointer;
+}
+button:disabled,
+[aria-disabled='true'] {
+  cursor: not-allowed;
+}
+
+html, body {
+  margin: 0;
+  padding: 0;
+  height: 100%;
+  background: #0a0a0a;
+  color: #f5f5f5;
+  font-family: Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+}
+
+/* OLED tema: ana yuzeyleri saf siyaha yaklastir */
+html[data-theme='oled'] body {
+  background: #000;
+}
+html[data-theme='oled'] .bg-\[\#0a0a0a\] {
+  background-color: #000 !important;
+}
+html[data-theme='oled'] .bg-\[\#141414\] {
+  background-color: #050505 !important;
+}
+html[data-theme='oled'] .bg-\[\#1a1a1a\] {
+  background-color: #0b0b0b !important;
+}
+html[data-theme='oled'] .bg-\[\#050505\] {
+  background-color: #000 !important;
+}
+/* Ayarlar modali (#111) ve sag panel (#101010) OLED'de kalininca uymuyordu */
+html[data-theme='oled'] .bg-\[\#111\] {
+  background-color: #050505 !important;
+}
+html[data-theme='oled'] .bg-\[\#101010\] {
+  background-color: #0b0b0b !important;
+}
+
+/* --- Animasyonlar: yayli modal, kademeli liste girisi --- */
+@keyframes fanet-spring {
+  0% { opacity: 0; transform: scale(0.92) translateY(14px); }
+  60% { opacity: 1; transform: scale(1.015) translateY(-1px); }
+  100% { opacity: 1; transform: none; }
+}
+@keyframes fanet-fade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@keyframes fanet-rise {
+  from { opacity: 0; transform: translateY(10px) scale(0.99); }
+  to { opacity: 1; transform: none; }
+}
+.anim-modal { animation: fanet-spring 0.32s cubic-bezier(0.2, 0.8, 0.3, 1); }
+.anim-fade { animation: fanet-fade 0.18s ease-out; }
+/* --d ile kademeli giris (style="--d: 70ms"); backwards: gecikmede gizli baslar */
+.anim-rise { animation: fanet-rise 0.3s cubic-bezier(0.2, 0.8, 0.3, 1) backwards; animation-delay: var(--d, 0ms); }
+
+.card-lift {
+  transition: transform 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease;
+}
+.card-lift:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+}
+
+.btn-press {
+  transition: transform 0.12s ease, filter 0.12s ease, background-color 0.15s ease, border-color 0.15s ease;
+}
+.btn-press:hover { filter: brightness(1.07); }
+.btn-press:active { transform: scale(0.96); }
+
+.nav-item { transition: background-color 0.15s ease, color 0.15s ease; }
+
+.toggle-knob { transition: transform 0.18s cubic-bezier(0.3, 1.2, 0.4, 1); }
+.toggle-track { transition: background-color 0.18s ease; }
+
+/* Sekme ipucu: gecikmeli acilir (ustunde durunca), yaylanarak gelir */
+.nav-tip {
+  position: absolute;
+  left: calc(100% + 12px);
+  top: 50%;
+  translate: 0 -50%;
+  opacity: 0;
+  scale: 0.9;
+  pointer-events: none;
+  transition: opacity 0.18s ease, scale 0.22s cubic-bezier(0.2, 0.8, 0.3, 1.2);
+  transition-delay: 0s;
+  z-index: 60;
+}
+button:hover .nav-tip {
+  opacity: 1;
+  scale: 1;
+  transition-delay: 0.45s;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .anim-modal, .anim-fade, .anim-rise { animation: none; }
+  .card-lift:hover { transform: none; }
+  .btn-press:active { transform: none; }
+}
