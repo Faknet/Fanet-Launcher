@@ -132,7 +132,7 @@
         </div>
         <h3 class="text-white text-sm font-bold mb-2">{$t('profiles.version')}</h3>
         <div class="mb-5">
-          <VersionPicker value={version} onPick={(v) => (version = v)} fallback={versions} />
+          <VersionPicker value={version} onPick={(v) => (version = v)} fallback={versions} autoLatest />
         </div>
         {#if $profilesError}<p class="text-red-400 text-sm mb-3">{$profilesError}</p>{/if}
         <div class="flex justify-end gap-2">

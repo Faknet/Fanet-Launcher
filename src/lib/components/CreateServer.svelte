@@ -1,4 +1,6 @@
 <script>
+  import { onMount } from 'svelte';
+  import { invoke } from '@tauri-apps/api/core';
   import { t } from '../i18n/index.js';
   import Icon from './Icon.svelte';
   import VersionPicker from './VersionPicker.svelte';
@@ -6,17 +8,18 @@
   export let onClose = () => {};
   export let onDone = () => {}; // (payload) => {}
 
+  const isTauri = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
   const fallbackVersions = ['1.21', '1.20.4', '1.20.1', '1.19.4', '1.18.2'];
   const kinds = ['paper', 'vanilla', 'fabric', 'forge'];
-  const TICKS = [512, 8192, 16384, 32768, 65536, 131072];
 
   let step = 1;
   let name = '';
   let kind = 'paper';
   let version = '1.21';
+  let maxRamMb = 8192;
   let ramMb = 2048;
   let cpu = 2;
-  let onlineMode = true;
+  let allowCracked = false;
   let motd = '';
   let maxPlayers = 20;
   let difficulty = 'normal';
@@ -27,14 +30,29 @@
   let iconPreview = null;
   let creating = false;
 
-  $: sliderT = (Math.log2(Math.max(512, Math.min(131072, ramMb)) / 512) / 8) * 1000;
-  $: ramLabel = ramMb >= 1024 ? `${+(ramMb / 1024).toFixed(ramMb % 1024 ? 1 : 0)} GB` : `${ramMb} MB`;
+  onMount(async () => {
+    if (!isTauri) return;
+    try {
+      const total = await invoke('system_memory_mb');
+      if (total >= 1024) {
+        maxRamMb = total;
+        ramMb = Math.min(ramMb, maxRamMb);
+      }
+    } catch {}
+  });
 
-  function sliderToMb(t) {
-    return Math.round((512 * Math.pow(2, (t / 1000) * 8)) / 512) * 512;
-  }
+  $: ramLabel = ramMb >= 1024 ? `${+(ramMb / 1024).toFixed(ramMb % 1024 ? 1 : 0)} GB` : `${ramMb} MB`;
+  $: ramTicks = (() => {
+    const out = [512];
+    const maxGb = Math.max(1, Math.round(maxRamMb / 1024));
+    const stepGb = maxGb <= 4 ? 1 : maxGb <= 8 ? 2 : maxGb <= 16 ? 4 : maxGb <= 32 ? 8 : maxGb <= 64 ? 16 : 32;
+    for (let g = stepGb; g < maxGb; g += stepGb) out.push(g * 1024);
+    if (out[out.length - 1] !== maxRamMb) out.push(maxRamMb);
+    return out;
+  })();
+
   function stepRam(d) {
-    ramMb = Math.max(512, Math.min(131072, ramMb + d));
+    ramMb = Math.max(512, Math.min(maxRamMb, ramMb + d));
   }
 
   function pickIcon(e) {
@@ -75,7 +93,7 @@
           cpu: Math.max(1, Math.min(64, cpu || 2)),
           motd: motd.trim(),
           max_players: Math.max(1, Math.min(1000, maxPlayers || 20)),
-          online_mode: onlineMode,
+          online_mode: !allowCracked,
           difficulty,
           gamemode,
           pvp,
@@ -124,7 +142,7 @@
         </div>
         <label class="block text-sm text-gray-400 mb-1.5">{$t('profiles.version')}</label>
         <div class="mb-5">
-          <VersionPicker value={version} onPick={(v) => (version = v)} fallback={fallbackVersions} />
+          <VersionPicker value={version} onPick={(v) => (version = v)} fallback={fallbackVersions} autoLatest />
         </div>
         <div class="flex items-center gap-2 mb-1">
           <span class="text-gray-500"><Icon name="database" size={15} /></span>
@@ -135,15 +153,17 @@
           <button class="btn-press w-7 h-7 rounded-lg bg-[#1a1a1a] border border-[#2a2a2a] text-gray-300 hover:border-white text-sm" on:click={() => stepRam(1024)} aria-label="+">+</button>
         </div>
         <input
-          type="range" min="0" max="1000" value={sliderT}
+          type="range" min="512" max={maxRamMb} step="512" bind:value={ramMb}
           class="w-full accent-[#00ff88]"
-          on:input={(e) => (ramMb = sliderToMb(+e.target.value))}
           aria-label="RAM"
         />
         <div class="relative h-4 mb-4 text-[10px] text-gray-600 font-mono">
-          {#each TICKS as tick}
-            {@const left = (Math.log2(tick / 512) / 8) * 100}
-            <span class="absolute -translate-x-1/2" style="left: {left}%">{tick >= 1024 ? `${tick / 1024} GB` : `${tick} MB`}</span>
+          {#each ramTicks as tick, i}
+            {@const pct = maxRamMb > 512 ? ((tick - 512) / (maxRamMb - 512)) * 100 : 0}
+            <span
+              class="absolute whitespace-nowrap {i === 0 ? '' : i === ramTicks.length - 1 ? '-translate-x-full' : '-translate-x-1/2'}"
+              style="left: {pct}%"
+            >{tick >= 1024 ? `${tick / 1024} GB` : `${tick} MB`}</span>
           {/each}
         </div>
         <label class="block text-sm text-gray-400 mb-1.5">CPU ({$t('srv.cores')})</label>
@@ -153,17 +173,7 @@
           bind:value={cpu}
         />
       {:else if step === 2}
-        <label class="flex items-center justify-between gap-4 py-2.5 border-b border-[#1c1c1c]">
-          <span class="text-sm text-white font-semibold">{$t('srv.onlineMode')}</span>
-          <button
-            class="w-10 h-6 rounded-full shrink-0 transition-colors {onlineMode ? 'bg-[#00ff88]' : 'bg-[#2a2a2a]'}"
-            on:click={() => (onlineMode = !onlineMode)}
-            aria-label="online-mode"
-          >
-            <span class="toggle-knob block w-5 h-5 m-0.5 rounded-full bg-white {onlineMode ? 'translate-x-4' : ''}"></span>
-          </button>
-        </label>
-        <label class="block text-sm text-gray-400 mt-3 mb-1">{$t('srv.motd')}</label>
+        <label class="block text-sm text-gray-400 mb-1">{$t('srv.motd')}</label>
         <input
           class="w-full px-3 py-2 bg-[#1a1a1a] border border-[#2a2a2a] rounded-xl text-white text-sm outline-none focus:border-[#00ff88] placeholder:text-gray-600"
           placeholder="Fanet Sunucusu"
@@ -191,7 +201,17 @@
             </select>
           </div>
         </div>
-        <label class="flex items-center justify-between gap-4 py-2.5 mt-1">
+        <label class="flex items-center justify-between gap-4 py-2.5 mt-2 border-b border-[#1c1c1c]">
+          <span class="text-sm text-white font-semibold">{$t('srv.onlineMode')}</span>
+          <button
+            class="w-10 h-6 rounded-full shrink-0 transition-colors {allowCracked ? 'bg-[#00ff88]' : 'bg-[#2a2a2a]'}"
+            on:click={() => (allowCracked = !allowCracked)}
+            aria-label="online-mode"
+          >
+            <span class="toggle-knob block w-5 h-5 m-0.5 rounded-full bg-white {allowCracked ? 'translate-x-4' : ''}"></span>
+          </button>
+        </label>
+        <label class="flex items-center justify-between gap-4 py-2.5">
           <span class="text-sm text-white font-semibold">PVP</span>
           <button
             class="w-10 h-6 rounded-full shrink-0 transition-colors {pvp ? 'bg-[#00ff88]' : 'bg-[#2a2a2a]'}"

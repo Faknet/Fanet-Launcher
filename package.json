@@ -1,6 +1,6 @@
 {
   "name": "fanet-launcher",
-  "version": "0.1.0",
+  "version": "0.1.2",
   "description": "Fanet Launcher - hafif, acik kaynak Minecraft launcher",
   "type": "module",
   "scripts": {

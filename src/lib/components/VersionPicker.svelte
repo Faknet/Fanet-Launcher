@@ -1,6 +1,12 @@
+<script context="module">
+  let latestReleaseCache = null;
+  let latestReleaseReq = null;
+</script>
+
 <script>
   // Native select yerine ozel acilir liste: surumler (arama + snapshot rozeti)
   // veya statik secenekler. Panel fixed konumlanir (overflow-hidden kartlarda kesilmez).
+  import { onMount } from 'svelte';
   import { invoke } from '@tauri-apps/api/core';
   import { showSnapshots } from '../stores.js';
   import { t } from '../i18n/index.js';
@@ -11,6 +17,7 @@
   export let mode = 'versions'; // | 'options'
   export let options = []; // options modu: [{ v, label }]
   export let fallback = []; // versions modu yedegi: ['1.21', ...]
+  export let autoLatest = false;
 
   const isTauri = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
 
@@ -19,8 +26,23 @@
   let items = []; // [{ id, kind }]
   let loading = false;
   let loadedFor = '';
+  let userPicked = false;
   let btn = null;
   let pos = { top: 0, left: 0, width: 200 };
+
+  onMount(async () => {
+    if (!autoLatest || mode !== 'versions' || !isTauri) return;
+    try {
+      if (!latestReleaseCache) {
+        latestReleaseReq = latestReleaseReq || invoke('list_minecraft_versions', { kind: 'release' });
+        const list = await latestReleaseReq;
+        if (list?.length) latestReleaseCache = list[0].id;
+      }
+      if (latestReleaseCache && !userPicked) onPick(latestReleaseCache);
+    } catch {
+      latestReleaseReq = null;
+    }
+  });
 
   async function load() {
     if (mode !== 'versions' || !isTauri) return;
@@ -60,6 +82,7 @@
   }
 
   function pick(v) {
+    userPicked = true;
     onPick(v);
     open = false;
   }

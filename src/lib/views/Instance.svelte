@@ -1,10 +1,11 @@
 <script>
   import { onMount, tick } from 'svelte';
   import { invoke, convertFileSrc } from '@tauri-apps/api/core';
-  import { selectedInstance, view, account, launchProfile, settings, confirmDelete, removeProfile, runningIds, showToast } from '../stores.js';
+  import { profiles, selectedInstance, reducedMotion, view, account, launchProfile, settings, confirmDelete, removeProfile, runningIds, showToast } from '../stores.js';
   import { t } from '../i18n/index.js';
   import Icon from '../components/Icon.svelte';
   import OfflineName from '../components/OfflineName.svelte';
+  import ProfileSettings from '../components/ProfileSettings.svelte';
 
   let tab = 'content';
   let mods = [];
@@ -20,6 +21,7 @@
   let status = '';
   let launching = false;
   let nameOpen = false;
+  let editOpen = false;
   let offlineName = '';
   let busyFile = null;
   let backups = [];
@@ -65,7 +67,7 @@
     return h > 0 ? `${h} sa ${m} dk` : `${m} dk`;
   }
 
-  $: p = $selectedInstance;
+  $: p = ($profiles || []).find((x) => x.id === $selectedInstance?.id) ?? $selectedInstance;
   $: logLines = logText.split('\n');
   $: filteredMods = (mods || []).filter((m) => {
     const q = modQuery.trim().toLowerCase();
@@ -324,6 +326,47 @@
     { id: 'logs', icon: 'clock', key: 'instance.logs' },
     { id: 'share', icon: 'user', key: 'instance.share' }
   ];
+
+  let tabTrack = null;
+  let tabBtns = {};
+  let pill = { left: 0, right: 0, ready: false, dir: 0 };
+
+  function updatePill(id, animate = true) {
+    const btn = tabBtns[id];
+    if (!tabTrack || !btn) return;
+    const left = btn.offsetLeft;
+    const right = Math.max(0, tabTrack.clientWidth - (btn.offsetLeft + btn.offsetWidth));
+    if (pill.ready && left === pill.left && right === pill.right) return;
+    const dir = !animate || !pill.ready ? 0 : left > pill.left ? 1 : left < pill.left ? -1 : 0;
+    pill = { left, right, ready: true, dir };
+  }
+
+  async function selectTab(id) {
+    if (tab === id) return;
+    tab = id;
+    await tick();
+    updatePill(id, true);
+  }
+
+  $: pillStyle = !pill.ready
+    ? 'opacity:0;'
+    : (() => {
+        const fast = '180ms cubic-bezier(0.2, 0.8, 0.2, 1) 0ms';
+        const slow = '280ms cubic-bezier(0.4, 0, 0.2, 1) 75ms';
+        const tr = $reducedMotion || pill.dir === 0
+          ? 'none'
+          : pill.dir > 0
+            ? `right ${fast}, left ${slow}`
+            : `left ${fast}, right ${slow}`;
+        return `left:${pill.left}px;right:${pill.right}px;transition:${tr};`;
+      })();
+
+  onMount(() => {
+    tick().then(() => updatePill(tab, false));
+    const onResize = () => updatePill(tab, false);
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  });
 </script>
 
 {#if !p}
@@ -365,7 +408,7 @@
       </button>
       <button
         class="btn-press w-10 h-10 rounded-xl border border-[#2a2a2a] text-gray-400 hover:text-white hover:border-white flex items-center justify-center"
-        on:click={() => view.set('profiles')}
+        on:click={() => (editOpen = true)}
         title={$t('library.edit')}
         aria-label={$t('library.edit')}
       >
@@ -386,11 +429,16 @@
   {/if}
 
   <!-- Sekmeler -->
-  <div class="inline-flex items-center gap-1 bg-[#1a1a1a] border border-[#2a2a2a] rounded-full p-1 mb-4">
+  <div bind:this={tabTrack} class="relative inline-flex items-center gap-1 bg-[#1a1a1a] border border-[#2a2a2a] rounded-full p-1 mb-4">
+    <span
+      class="pointer-events-none absolute top-1 bottom-1 rounded-full bg-[#00ff88]/15"
+      style={pillStyle}
+    ></span>
     {#each tabs as tb}
       <button
-        class="btn-press flex items-center gap-1.5 px-4 py-1.5 rounded-full text-sm font-semibold {tab === tb.id ? 'bg-[#00ff88]/15 text-[#00ff88]' : 'text-gray-400 hover:text-white'}"
-        on:click={() => (tab = tb.id)}
+        bind:this={tabBtns[tb.id]}
+        class="btn-press relative z-10 flex items-center gap-1.5 px-4 py-1.5 rounded-full text-sm font-semibold transition-colors duration-150 {tab === tb.id ? 'text-[#00ff88]' : 'text-gray-400 hover:text-white hover:bg-white/5'}"
+        on:click={() => selectTab(tb.id)}
       >
         <Icon name={tb.icon} size={15} /> {$t(tb.key)}
       </button>
@@ -459,11 +507,11 @@
                 loading="lazy"
                 on:error={() => { m.iconFail = true; mods = mods; }}
               />
-            {:else if m.icon && isTauri && !m.iconFail}
+            {:else if m.icon && !m.iconFail}
               <img
-                src={convertFileSrc(m.icon)}
+                src={m.icon.startsWith('data:') ? m.icon : convertFileSrc(m.icon)}
                 alt=""
-                class="w-9 h-9 rounded shrink-0 object-cover bg-[#2a2a2a]"
+                class="w-9 h-9 rounded-lg shrink-0 object-cover bg-[#2a2a2a]"
                 loading="lazy"
                 on:error={() => { m.iconFail = true; mods = mods; }}
               />
@@ -703,3 +751,11 @@
   onCancel={() => (nameOpen = false)}
   onConfirm={confirmName}
 />
+
+{#if editOpen && p}
+  <ProfileSettings
+    profile={p}
+    onClose={() => (editOpen = false)}
+    onDelete={() => { editOpen = false; delInstance(); }}
+  />
+{/if}

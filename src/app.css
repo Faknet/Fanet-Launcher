@@ -103,6 +103,54 @@ button:hover .nav-tip {
   transition-delay: 0.45s;
 }
 
+/* Acik tema (theme preview kartlari haric) */
+html[data-theme='light'],
+html[data-theme='light'] body {
+  background: #f3f4f6;
+  color: #111827;
+}
+html[data-theme='light'] :not([data-theme-preview]):not([data-theme-preview] *).bg-\[\#050505\] { background-color: #e5e7eb !important; }
+html[data-theme='light'] :not([data-theme-preview]):not([data-theme-preview] *).bg-\[\#0a0a0a\] { background-color: #ffffff !important; }
+html[data-theme='light'] :not([data-theme-preview]):not([data-theme-preview] *).bg-\[\#111\] { background-color: #f9fafb !important; }
+html[data-theme='light'] :not([data-theme-preview]):not([data-theme-preview] *).bg-\[\#141414\] { background-color: #f9fafb !important; }
+html[data-theme='light'] :not([data-theme-preview]):not([data-theme-preview] *).bg-\[\#161616\] { background-color: #ffffff !important; }
+html[data-theme='light'] :not([data-theme-preview]):not([data-theme-preview] *).bg-\[\#1a1a1a\] { background-color: #f3f4f6 !important; }
+html[data-theme='light'] :not([data-theme-preview]):not([data-theme-preview] *).bg-\[\#1f1f1f\] { background-color: #e5e7eb !important; }
+html[data-theme='light'] :not([data-theme-preview]):not([data-theme-preview] *).bg-\[\#222\] { background-color: #e5e7eb !important; }
+html[data-theme='light'] :not([data-theme-preview]):not([data-theme-preview] *).bg-\[\#2a2a2a\] { background-color: #e5e7eb !important; }
+html[data-theme='light'] :not([data-theme-preview]):not([data-theme-preview] *).bg-\[\#333\] { background-color: #d1d5db !important; }
+html[data-theme='light'] :not([data-theme-preview]):not([data-theme-preview] *).bg-black { background-color: #f9fafb !important; }
+html[data-theme='light'] :not([data-theme-preview]):not([data-theme-preview] *).bg-white.text-black { background-color: #111827 !important; color: #ffffff !important; }
+html[data-theme='light'] :not([data-theme-preview]):not([data-theme-preview] *).border-\[\#1c1c1c\],
+html[data-theme='light'] :not([data-theme-preview]):not([data-theme-preview] *).border-\[\#222\],
+html[data-theme='light'] :not([data-theme-preview]):not([data-theme-preview] *).border-\[\#222222\],
+html[data-theme='light'] :not([data-theme-preview]):not([data-theme-preview] *).border-\[\#2a2a2a\],
+html[data-theme='light'] :not([data-theme-preview]):not([data-theme-preview] *).border-\[\#333\],
+html[data-theme='light'] :not([data-theme-preview]):not([data-theme-preview] *).border-\[\#3a3a3a\] { border-color: #d1d5db !important; }
+html[data-theme='light'] :not([data-theme-preview]):not([data-theme-preview] *).text-white:not(.bg-red-500):not(.bg-blue-500) { color: #111827 !important; }
+html[data-theme='light'] :not([data-theme-preview]):not([data-theme-preview] *).text-gray-200 { color: #1f2937 !important; }
+html[data-theme='light'] :not([data-theme-preview]):not([data-theme-preview] *).text-gray-300 { color: #374151 !important; }
+html[data-theme='light'] :not([data-theme-preview]):not([data-theme-preview] *).text-gray-400 { color: #4b5563 !important; }
+html[data-theme='light'] :not([data-theme-preview]):not([data-theme-preview] *).text-gray-500 { color: #6b7280 !important; }
+html[data-theme='light'] :not([data-theme-preview]):not([data-theme-preview] *).text-gray-600 { color: #6b7280 !important; }
+html[data-theme='light'] :not([data-theme-preview]):not([data-theme-preview] *).text-\[\#00ff88\] { color: #059669 !important; }
+html[data-theme='light'] :not([data-theme-preview]):not([data-theme-preview] *).border-\[\#00ff88\] { border-color: #059669 !important; }
+html[data-theme='light'] :not([data-theme-preview]):not([data-theme-preview] *).hover\:bg-\[\#1f1f1f\]:hover,
+html[data-theme='light'] :not([data-theme-preview]):not([data-theme-preview] *).hover\:bg-\[\#222\]:hover,
+html[data-theme='light'] :not([data-theme-preview]):not([data-theme-preview] *).hover\:bg-\[\#2a2a2a\]:hover { background-color: #e5e7eb !important; }
+html[data-theme='light'] :not([data-theme-preview]):not([data-theme-preview] *).hover\:text-white:hover { color: #111827 !important; }
+html[data-theme='light'] :not([data-theme-preview]):not([data-theme-preview] *).hover\:border-white:hover { border-color: #111827 !important; }
+
+/* Kullanici tarafindan acilan hareketi azaltma modu */
+html[data-reduced-motion='1'] *,
+html[data-reduced-motion='1'] *::before,
+html[data-reduced-motion='1'] *::after {
+  animation-duration: 0.001ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.001ms !important;
+  scroll-behavior: auto !important;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .anim-modal, .anim-fade, .anim-rise { animation: none; }
   .card-lift:hover { transform: none; }

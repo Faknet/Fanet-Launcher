@@ -123,6 +123,16 @@ fn now_secs() -> i64 {
         .unwrap_or(0)
 }
 
+/// Sistemin toplam RAM miktarini MB cinsinden dondurur (GB'a yuvarli, en az 1024 MB).
+#[tauri::command]
+pub fn system_memory_mb() -> u64 {
+    let mut sys = sysinfo::System::new();
+    sys.refresh_memory();
+    let total_mb = sys.total_memory() / 1024 / 1024;
+    let gb = ((total_mb as f64) / 1024.0).round().max(1.0) as u64;
+    gb * 1024
+}
+
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct ServerStats {
     pub running: bool,
@@ -417,6 +427,22 @@ fn normalize_icon(bytes: &[u8]) -> Result<Vec<u8>, String> {
     img.write_to(&mut std::io::Cursor::new(&mut out), image::ImageFormat::Png)
         .map_err(|e| format!("kodlanamadi: {e}"))?;
     Ok(out)
+}
+
+/// Sunucunun server-icon.png dosyasini data URI olarak dondurur (yoksa None).
+#[tauri::command]
+pub fn server_icon(app: tauri::AppHandle, id: String) -> Result<Option<String>, String> {
+    use base64::Engine as _;
+    let path = server_dir(&app, &id)?.join("server-icon.png");
+    if !path.is_file() {
+        return Ok(None);
+    }
+    let bytes = fs::read(&path).map_err(|e| format!("ikon okunamadi: {e}"))?;
+    if bytes.is_empty() || bytes.len() > 2 * 1024 * 1024 {
+        return Ok(None);
+    }
+    let b64 = base64::engine::general_purpose::STANDARD.encode(bytes);
+    Ok(Some(format!("data:image/png;base64,{b64}")))
 }
 
 /// Sunucu ikonu secer (64x64'e cevrilir, server-icon.png yazilir).

@@ -1,5 +1,7 @@
 /* Faknet Landing - Türkçe çeviriler (Svelte) */
 export const tr = {
+    'tray.open': "Fanet'i Aç",
+    'tray.quit': "Fanet'i Kapa",
     'nav.library': 'Kütüphane',
     'nav.skin': 'Skin',
     'nav.server': 'Sunucu',
@@ -111,6 +113,8 @@ export const tr = {
     'settings.light': 'Açık',
     'settings.oled': 'OLED',
     'settings.syncSystem': 'Sistemle eşitle',
+    'settings.reducedMotion': 'Hareketi azalt',
+    'settings.reducedMotionDesc': 'Arayüzdeki animasyonları ve geçiş efektlerini kapat.',
     'settings.soon': 'Yakında',
     'settings.syncThemeTitle': 'Temayı cihazlarda eşitle',
     'settings.syncThemeDesc': 'Giriş yaptığın her yerde bu temayı kullan. Bu cihazda ayrı tema tutmak için kapat.',

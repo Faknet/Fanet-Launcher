@@ -256,10 +256,17 @@
   {:else}
     <div class="grid grid-cols-2 md:grid-cols-3 2xl:grid-cols-4 gap-4">
       {#each filtered as p, i (p.id)}
-        <div class="anim-rise card-lift bg-[#1a1a1a] border border-[#2a2a2a] rounded-xl overflow-hidden hover:border-[#3a3a3a]" style="--d: {Math.min(i, 11) * 35}ms">
-            <button class="w-full h-28 flex items-center justify-center text-white/85" style="background: {tileFor(p.id)}" on:click={() => openInstance(p)} title={p.name} aria-label={p.name}>
+        <div
+          class="anim-rise card-lift bg-[#1a1a1a] border border-[#2a2a2a] rounded-xl overflow-hidden hover:border-[#3a3a3a] cursor-pointer"
+          style="--d: {Math.min(i, 11) * 35}ms"
+          role="button"
+          tabindex="0"
+          on:click={() => openInstance(p)}
+          on:keydown={(e) => (e.key === 'Enter' || e.key === ' ') && openInstance(p)}
+        >
+            <div class="w-full h-28 flex items-center justify-center text-white/85" style="background: {tileFor(p.id)}" title={p.name}>
               <span class="drop-shadow-lg"><Icon name="gamepad" size={52} /></span>
-            </button>
+            </div>
             <div class="p-3">
               <div class="font-semibold text-white truncate">{p.name}</div>
               <div class="text-xs text-gray-400 mt-0.5 mb-2">
@@ -271,7 +278,7 @@
                 {:else if dlState[p.version]}<span class="w-1.5 h-1.5 rounded-full bg-yellow-300 animate-pulse shrink-0"></span> {dlText(p.version)}
                 {:else}<span class="w-1.5 h-1.5 rounded-full bg-gray-600 shrink-0"></span> {$t('launch.notInstalled')}{/if}
               </div>
-              <div class="flex gap-1.5">
+              <div class="flex gap-1.5" on:click|stopPropagation>
                 <button
                   class="btn-press flex-1 px-2 py-1.5 bg-white text-black rounded text-xs font-bold hover:bg-[#00ff88] disabled:opacity-50 flex items-center justify-center"
                   disabled={launching || $runningIds[p.id]}

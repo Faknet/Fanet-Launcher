@@ -78,14 +78,16 @@ fn read_mod_meta(jar: &std::path::Path) -> (Option<String>, Option<String>) {
             }
         }
     }
-    // Forge (1.13+)
-    if let Ok(mut e) = zip.by_name("META-INF/mods.toml") {
-        let mut raw = String::new();
-        if e.read_to_string(&mut raw).is_ok() {
-            let name = toml_value(&raw, "displayName");
-            let icon = toml_value(&raw, "logoFile");
-            if name.is_some() || icon.is_some() {
-                return (name, icon);
+    // Forge / NeoForge (1.13+)
+    for toml_path in ["META-INF/neoforge.mods.toml", "META-INF/mods.toml"] {
+        if let Ok(mut e) = zip.by_name(toml_path) {
+            let mut raw = String::new();
+            if e.read_to_string(&mut raw).is_ok() {
+                let name = toml_value(&raw, "displayName");
+                let icon = toml_value(&raw, "logoFile");
+                if name.is_some() || icon.is_some() {
+                    return (name, icon);
+                }
             }
         }
     }
@@ -129,25 +131,26 @@ fn toml_value(raw: &str, key: &str) -> Option<String> {
     None
 }
 
-/// Mod ikonunu cache'e cikarir. Donus: cikarilmis dosyanin yolu.
-fn mod_icon_cache(
+/// Mod ikonunu cache'e cikarir ve data URI olarak dondurur (assetProtocol gerektirmez).
+fn mod_icon_data_uri(
     app: &tauri::AppHandle,
     jar: &std::path::Path,
     zip_path: &str,
-) -> Option<PathBuf> {
-    let ext = std::path::Path::new(zip_path)
+) -> Option<String> {
+    use base64::Engine as _;
+    let zp = zip_path.trim().trim_start_matches('/');
+    let ext = std::path::Path::new(zp)
         .extension()?
         .to_string_lossy()
         .to_lowercase();
-    if !["png", "jpg", "jpeg"].contains(&ext.as_str()) {
-        return None;
-    }
+    let mime = match ext.as_str() {
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        _ => return None,
+    };
     // zip-slip: zip ici yol Normal bilesenlerden olusmali
-    if std::path::Path::new(zip_path).components().any(|c| {
-        !matches!(
-            c,
-            std::path::Component::Normal(_)
-        )
+    if std::path::Path::new(zp).components().any(|c| {
+        !matches!(c, std::path::Component::Normal(_))
     }) {
         return None;
     }
@@ -155,16 +158,20 @@ fn mod_icon_cache(
     let size = fs::metadata(jar).map(|m| m.len()).unwrap_or(0);
     let dir = fanet_root(app).ok()?.join("cache").join("modicons");
     let dest = dir.join(format!("{stem}-{size}.{ext}"));
-    if dest.exists() {
-        return Some(dest);
+    if !dest.exists() {
+        let file = fs::File::open(jar).ok()?;
+        let mut zip = zip::ZipArchive::new(file).ok()?;
+        let mut e = zip.by_name(zp).ok()?;
+        fs::create_dir_all(&dir).ok()?;
+        let mut out = fs::File::create(&dest).ok()?;
+        std::io::copy(&mut e, &mut out).ok()?;
     }
-    let file = fs::File::open(jar).ok()?;
-    let mut zip = zip::ZipArchive::new(file).ok()?;
-    let mut e = zip.by_name(zip_path).ok()?;
-    fs::create_dir_all(&dir).ok()?;
-    let mut out = fs::File::create(&dest).ok()?;
-    std::io::copy(&mut e, &mut out).ok()?;
-    Some(dest)
+    let bytes = fs::read(&dest).ok()?;
+    if bytes.is_empty() || bytes.len() > 512 * 1024 {
+        return None;
+    }
+    let b64 = base64::engine::general_purpose::STANDARD.encode(bytes);
+    Some(format!("data:{mime};base64,{b64}"))
 }
 
 /// sha512 ile Modrinth projesinin ikonunu bulur.
@@ -235,9 +242,7 @@ pub async fn list_instance_mods(
         let name = meta_name
             .filter(|n| !n.trim().is_empty())
             .unwrap_or(stem);
-        let icon = meta_icon.and_then(|zp| {
-            mod_icon_cache(&app, &jar_path, &zp).map(|p| p.to_string_lossy().to_string())
-        });
+        let icon = meta_icon.and_then(|zp| mod_icon_data_uri(&app, &jar_path, &zp));
         let icon_url = if icon.is_none() {
             match crate::minecraft::sha512_of(&jar_path) {
                 Some(h) => modrinth_icon_url(&h).await,

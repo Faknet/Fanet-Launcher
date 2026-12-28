@@ -1,5 +1,7 @@
 /* Fanet Launcher - English translations (Svelte) */
 export const en = {
+    'tray.open': 'Open Fanet',
+    'tray.quit': 'Quit Fanet',
     'nav.library': 'Library',
     'nav.skin': 'Skin',
     'nav.server': 'Server',
@@ -111,6 +113,8 @@ export const en = {
     'settings.light': 'Light',
     'settings.oled': 'OLED',
     'settings.syncSystem': 'Sync with system',
+    'settings.reducedMotion': 'Reduced motion',
+    'settings.reducedMotionDesc': 'Disable animations and transitions across the interface.',
     'settings.soon': 'Soon',
     'settings.syncThemeTitle': 'Sync theme across devices',
     'settings.syncThemeDesc': 'Use this theme everywhere you sign in. Turn off to keep a separate theme here.',

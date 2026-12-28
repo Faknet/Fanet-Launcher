@@ -1,5 +1,7 @@
 /* Fanet Launcher - Deutsche Übersetzungen (Svelte) */
 export const de = {
+    'tray.open': 'Fanet öffnen',
+    'tray.quit': 'Fanet beenden',
     'nav.library': 'Bibliothek',
     'nav.skin': 'Skin',
     'nav.server': 'Server',
@@ -198,6 +200,8 @@ export const de = {
     'settings.light': 'Hell',
     'settings.oled': 'OLED',
     'settings.syncSystem': 'Mit System syncen',
+    'settings.reducedMotion': 'Reduzierte Bewegung',
+    'settings.reducedMotionDesc': 'Animationen und Übergänge in der Oberfläche deaktivieren.',
     'settings.soon': 'Bald',
     'settings.syncThemeTitle': 'Theme geräteübergreifend syncen',
     'settings.syncThemeDesc': 'Nutze dieses Theme überall. Ausschalten für separates Theme hier.',

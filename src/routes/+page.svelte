@@ -4,7 +4,6 @@
   import TopBar from '$lib/components/TopBar.svelte';
   import Library from '$lib/views/Library.svelte';
   import Instance from '$lib/views/Instance.svelte';
-  import Profiles from '$lib/views/Profiles.svelte';
   import Settings from '$lib/views/Settings.svelte';
   import ComingSoon from '$lib/components/ComingSoon.svelte';
   import SetupWizard from '$lib/components/SetupWizard.svelte';
@@ -41,18 +40,16 @@
 
 <div class="flex flex-col h-screen bg-[#050505]">
   <TopBar />
-  <div class="flex flex-1 min-h-0 gap-2 px-2 pb-2">
+  <div class="flex flex-1 min-h-0 {$serverFocus ? '' : 'gap-2 px-2 pb-2'}">
     {#if !$serverFocus}
       <Sidebar />
     {/if}
-    <div class="flex-1 flex min-w-0 bg-[#0a0a0a] border border-[#222222] rounded-xl overflow-hidden">
-      <main class="flex-1 overflow-y-auto min-w-0">
+    <div class="relative z-0 flex-1 flex min-w-0 bg-[#0a0a0a] overflow-hidden {$serverFocus ? 'border-t border-[#222222]' : 'border border-[#222222] rounded-xl'}">
+      <main class="flex-1 min-w-0 {$serverFocus ? 'flex flex-col overflow-hidden' : 'overflow-y-auto'}">
       {#if $view === 'library'}
         <Library />
       {:else if $view === 'instance'}
         <Instance />
-      {:else if $view === 'profiles'}
-        <Profiles />
       {:else if $view === 'mods'}
         <Mods />
       {:else if $view === 'skin'}

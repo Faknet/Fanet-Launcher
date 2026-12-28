@@ -171,11 +171,34 @@ function persistPref(key, value) {
     } catch {}
 }
 
-// Tema: 'dark' | 'oled' (light/system henuz yok)
-export const theme = writable(storedPref('fanet-theme', 'dark'));
+// Tema: 'dark' | 'light' | 'oled' | 'system'
+export const theme = writable(storedPref('fanet-theme', 'system'));
+function applyTheme(v) {
+    if (typeof document === 'undefined') return;
+    const resolved = v === 'system'
+        ? (window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark')
+        : v;
+    document.documentElement.dataset.theme = resolved;
+}
+let currentTheme = 'system';
 theme.subscribe((v) => {
+    currentTheme = v;
     persistPref('fanet-theme', v);
-    if (typeof document !== 'undefined') document.documentElement.dataset.theme = v;
+    applyTheme(v);
+});
+if (typeof window !== 'undefined' && window.matchMedia) {
+    window.matchMedia('(prefers-color-scheme: light)').addEventListener('change', () => {
+        if (currentTheme === 'system') applyTheme('system');
+    });
+}
+
+// Hareketi azalt (animasyonlari kapat)
+export const reducedMotion = writable(storedPref('fanet-reduced-motion', '0') === '1');
+reducedMotion.subscribe((v) => {
+    persistPref('fanet-reduced-motion', v ? '1' : '0');
+    if (typeof document !== 'undefined') {
+        document.documentElement.dataset.reducedMotion = v ? '1' : '0';
+    }
 });
 
 // Sag panel (Playing as + News) gorunurlugu

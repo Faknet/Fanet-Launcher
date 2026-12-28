@@ -1,7 +1,7 @@
 <script>
-  import { onMount } from 'svelte';
+  import { onMount, tick } from 'svelte';
   import { invoke } from '@tauri-apps/api/core';
-  import { profiles, modSearchQuery, view } from '../stores.js';
+  import { profiles, modSearchQuery, view, reducedMotion } from '../stores.js';
   import Icon from '../components/Icon.svelte';
   import ModDetail from '../components/ModDetail.svelte';
   import { t } from '../i18n/index.js';
@@ -10,10 +10,12 @@
 
   const kinds = ['modpack', 'mod', 'resourcepack', 'datapack', 'shader'];
   const sorts = ['relevance', 'downloads', 'updated'];
+  const platforms = ['all', 'modrinth', 'curseforge'];
   const PAGE = 20;
 
   let kind = 'mod';
   let sort = 'relevance';
+  let platform = 'all';
   let page = 0;
   let total = 0;
   let results = [];
@@ -27,6 +29,74 @@
   let pendingFile = null; // surum listesinden secili dosya {url, name}
   let detailMod = null; // detay ekrani acik olan mod
   let instQuery = '';
+  let tabTrack = null;
+  let tabBtns = {};
+  let pill = { left: 0, right: 0, ready: false, dir: 0 };
+
+  function updatePill(animate = true) {
+    const btn = tabBtns[kind];
+    if (!tabTrack || !btn) return;
+    const left = btn.offsetLeft;
+    const right = Math.max(0, tabTrack.clientWidth - (btn.offsetLeft + btn.offsetWidth));
+    const dir = !animate || !pill.ready ? 0 : left > pill.left ? 1 : left < pill.left ? -1 : 0;
+    pill = { left, right, ready: true, dir };
+  }
+
+  $: pillStyle = !pill.ready
+    ? 'opacity:0;'
+    : (() => {
+        const fast = '180ms cubic-bezier(0.2, 0.8, 0.2, 1) 0ms';
+        const slow = '280ms cubic-bezier(0.4, 0, 0.2, 1) 75ms';
+        const tr = $reducedMotion || pill.dir === 0
+          ? 'none'
+          : pill.dir > 0
+            ? `right ${fast}, left ${slow}`
+            : `left ${fast}, right ${slow}`;
+        return `left:${pill.left}px;right:${pill.right}px;transition:${tr};`;
+      })();
+
+  async function selectKind(k) {
+    if (kind === k) return;
+    kind = k;
+    await tick();
+    updatePill(true);
+    search(0);
+  }
+
+  let platTrack = null;
+  let platBtns = {};
+  let platPill = { left: 0, right: 0, ready: false, dir: 0 };
+
+  function updatePlatPill(animate = true) {
+    const btn = platBtns[platform];
+    if (!platTrack || !btn) return;
+    const left = btn.offsetLeft;
+    const right = Math.max(0, platTrack.clientWidth - (btn.offsetLeft + btn.offsetWidth));
+    if (platPill.ready && left === platPill.left && right === platPill.right) return;
+    const dir = !animate || !platPill.ready ? 0 : left > platPill.left ? 1 : left < platPill.left ? -1 : 0;
+    platPill = { left, right, ready: true, dir };
+  }
+
+  $: platPillStyle = !platPill.ready
+    ? 'opacity:0;'
+    : (() => {
+        const fast = '180ms cubic-bezier(0.2, 0.8, 0.2, 1) 0ms';
+        const slow = '280ms cubic-bezier(0.4, 0, 0.2, 1) 75ms';
+        const tr = $reducedMotion || platPill.dir === 0
+          ? 'none'
+          : platPill.dir > 0
+            ? `right ${fast}, left ${slow}`
+            : `left ${fast}, right ${slow}`;
+        return `left:${platPill.left}px;right:${platPill.right}px;transition:${tr};`;
+      })();
+
+  async function selectPlatform(pl) {
+    if (platform === pl) return;
+    platform = pl;
+    await tick();
+    updatePlatPill(true);
+    search(0);
+  }
 
   $: pages = Math.max(1, Math.ceil(total / PAGE));
   $: pageList = (() => {
@@ -57,7 +127,8 @@
         query: $modSearchQuery.trim(),
         kind,
         sort,
-        page
+        page,
+        platform
       });
       results = res.items;
       total = res.total;
@@ -72,7 +143,13 @@
   }
 
   // Keşfet: acilista populer modlari yukle
-  onMount(() => { if (isTauri) search(); });
+  onMount(() => {
+    if (isTauri) search();
+    tick().then(() => { updatePill(false); updatePlatPill(false); });
+    const onResize = () => { updatePill(false); updatePlatPill(false); };
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  });
 
   // Olusturma modalindan gelen sorguyu otomatik arat (bir kez)
   let lastAuto = '';
@@ -101,13 +178,15 @@
         ? await invoke('install_mod_file', {
             profileId: p.id,
             fileUrl: pendingFile.url,
-            fileName: pendingFile.name
+            fileName: pendingFile.name,
+            kind
           })
         : await invoke('download_mod', {
             profileId: p.id,
             platform: pendingMod.platform,
             projectId: pendingMod.id,
-            gameVersion: p.version
+            gameVersion: p.version,
+            kind
           });
       addedId = `${pendingMod.platform}:${pendingMod.id}`;
       addMsg = `${$t('mods.added')} ${fname}`;
@@ -124,18 +203,24 @@
 {#if detailMod}
   <ModDetail
     mod={detailMod}
-    onClose={() => (detailMod = null)}
+    {kind}
+    onClose={() => { detailMod = null; tick().then(() => { updatePill(false); updatePlatPill(false); }); }}
     onInstall={(m, f) => openInstall(m, f)}
   />
 {:else}
 <div class="p-6">
   <div class="bg-[#1a1a1a] border border-[#2a2a2a] rounded-xl p-3 mb-4">
-    <div class="flex gap-1 flex-wrap mb-3">
+    <div bind:this={tabTrack} class="relative inline-flex items-center gap-1 flex-wrap bg-[#0d0d0d] border border-[#222] rounded-xl p-1 mb-3">
+      <span
+        class="pointer-events-none absolute top-1 bottom-1 rounded-lg bg-[#00ff88]/15"
+        style={pillStyle}
+      ></span>
       {#each kinds as k}
         <button
-          class="px-3.5 py-1.5 rounded-lg text-sm font-semibold
-            {kind === k ? 'bg-[#00ff88]/15 text-[#00ff88]' : 'text-gray-400 hover:text-white'}"
-          on:click={() => { if (kind !== k) { kind = k; search(0); } }}
+          bind:this={tabBtns[k]}
+          class="relative z-10 px-3.5 py-1.5 rounded-lg text-sm font-semibold transition-colors duration-150
+            {kind === k ? 'text-[#00ff88]' : 'text-gray-400 hover:text-white hover:bg-white/5'}"
+          on:click={() => selectKind(k)}
         >
           {$t(`kind.${k}`)}
         </button>
@@ -158,6 +243,22 @@
       >
         {#each sorts as s}<option value={s}>{$t('mods.sortBy')} {$t(`sort.${s}`)}</option>{/each}
       </select>
+      <div bind:this={platTrack} class="relative inline-flex items-center gap-0.5 bg-[#0d0d0d] border border-[#222] rounded-lg p-0.5">
+        <span
+          class="pointer-events-none absolute top-0.5 bottom-0.5 rounded-md {platform === 'curseforge' ? 'bg-orange-500/20' : 'bg-[#00ff88]/15'}"
+          style={platPillStyle}
+        ></span>
+        {#each platforms as pl}
+          <button
+            bind:this={platBtns[pl]}
+            class="relative z-10 px-2.5 py-1 rounded-md text-xs font-semibold transition-colors duration-150
+              {platform === pl ? (pl === 'curseforge' ? 'text-orange-400' : 'text-[#00ff88]') : 'text-gray-400 hover:text-white'}"
+            on:click={() => selectPlatform(pl)}
+          >
+            {pl === 'all' ? $t('library.all') : pl === 'modrinth' ? 'Modrinth' : 'CurseForge'}
+          </button>
+        {/each}
+      </div>
       <div class="flex-1"></div>
       {#if pages > 1}
         <div class="flex items-center gap-1">
@@ -207,7 +308,14 @@
     <div class="grid grid-cols-1 xl:grid-cols-2 gap-3">
       {#each results as r, i (r.platform + ':' + r.id)}
         {@const key = r.platform + ':' + r.id}
-        <div class="anim-rise bg-[#1a1a1a] border border-[#2a2a2a] rounded-xl p-3.5 flex gap-3.5" style="--d: {Math.min(i, 11) * 30}ms">
+        <div
+          class="anim-rise bg-[#1a1a1a] border border-[#2a2a2a] rounded-xl p-3.5 flex gap-3.5 cursor-pointer hover:border-[#3a3a3a] transition-colors"
+          style="--d: {Math.min(i, 11) * 30}ms"
+          role="button"
+          tabindex="0"
+          on:click={() => (detailMod = r)}
+          on:keydown={(e) => (e.key === 'Enter' || e.key === ' ') && (detailMod = r)}
+        >
           {#if r.icon_url}
             <img src={r.icon_url} alt="" class="w-16 h-16 rounded-xl shrink-0 object-cover" loading="lazy" />
           {:else}
@@ -217,7 +325,10 @@
           {/if}
           <div class="min-w-0 flex-1">
             <div class="flex items-baseline gap-1.5 flex-wrap">
-              <button class="font-bold text-white hover:underline text-left" on:click={() => (detailMod = r)}>{r.name}</button>
+              <span class="font-bold text-white text-left">{r.name}</span>
+              <span class="text-[10px] font-bold px-1.5 py-0.5 rounded-md shrink-0 {r.platform === 'curseforge' ? 'bg-orange-500/15 text-orange-400' : 'bg-[#00ff88]/15 text-[#00ff88]'}">
+                {r.platform === 'curseforge' ? 'CurseForge' : 'Modrinth'}
+              </span>
               {#if r.author}<span class="text-xs text-gray-500">• {r.author}</span>{/if}
             </div>
             <p class="text-xs text-gray-400 mt-1 line-clamp-2">{r.description}</p>
@@ -233,7 +344,7 @@
             <button
               class="btn-press px-3 py-1.5 border border-[#00ff88] text-[#00ff88] rounded-xl text-xs font-bold hover:bg-[#00ff88] hover:text-black disabled:opacity-50 whitespace-nowrap"
               disabled={busyId === key || addedId === key}
-              on:click={() => openInstall(r)}
+              on:click|stopPropagation={() => openInstall(r)}
             >
               {addedId === key ? '✓' : busyId === key ? $t('mods.adding') : `+ ${$t('mods.install')}`}
             </button>

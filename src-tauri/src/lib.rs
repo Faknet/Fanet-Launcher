@@ -14,6 +14,7 @@ pub mod mrpack;
 pub mod server;
 pub mod settings;
 pub mod skins;
+pub mod tray;
 
 // ---------- Profil modeli ----------
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -233,6 +234,24 @@ fn update_profile(app: tauri::AppHandle, input: UpdateProfile) -> Result<Profile
 }
 
 #[tauri::command]
+fn system_locale() -> String {
+    #[cfg(target_os = "windows")]
+    {
+        extern "system" {
+            fn GetUserDefaultLocaleName(lp_locale_name: *mut u16, cch_locale_name: i32) -> i32;
+        }
+        let mut buf = [0u16; 85];
+        let n = unsafe { GetUserDefaultLocaleName(buf.as_mut_ptr(), buf.len() as i32) };
+        if n > 1 {
+            return String::from_utf16_lossy(&buf[..(n as usize - 1)]);
+        }
+    }
+    std::env::var("LANG")
+        .or_else(|_| std::env::var("LC_ALL"))
+        .unwrap_or_else(|_| "en-US".into())
+}
+
+#[tauri::command]
 fn get_data_dir(app: tauri::AppHandle) -> Result<String, String> {
     Ok(data_dir(&app)?.to_string_lossy().to_string())
 }
@@ -255,6 +274,25 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .manage(server::ServerState::default())
+        .manage(tray::TrayState::default())
+        .setup(|app| {
+            tray::setup_tray(app)?;
+            Ok(())
+        })
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                use std::sync::atomic::Ordering;
+                use tauri::Manager;
+                let quitting = window
+                    .app_handle()
+                    .try_state::<tray::TrayState>()
+                    .is_some_and(|st| st.quitting.load(Ordering::SeqCst));
+                if !quitting {
+                    api.prevent_close();
+                    tray::hide_to_tray(window.app_handle());
+                }
+            }
+        })
         .invoke_handler(tauri::generate_handler![
             list_profiles,
             create_profile,
@@ -262,6 +300,7 @@ pub fn run() {
             delete_profile,
             duplicate_profile,
             get_data_dir,
+            system_locale,
             java::detect_java,
             settings::get_settings,
             settings::save_settings,
@@ -321,8 +360,10 @@ pub fn run() {
             server::server_save_file,
             server::server_mkdir,
             server::server_delete_path,
+            server::system_memory_mb,
             server::server_stats,
             server::pick_server_icon,
+            server::server_icon,
             instance::backup_worlds,
             instance::create_world,
             instance::delete_world,
@@ -333,7 +374,8 @@ pub fn run() {
             instance::list_all_screenshots,
             instance::list_backups,
             instance::restore_backup,
-            loader::install_loader
+            loader::install_loader,
+            tray::set_tray_lang
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

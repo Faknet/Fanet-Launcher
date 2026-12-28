@@ -1,5 +1,7 @@
 /* Fanet Launcher - Traducciones al español (Svelte) */
 export const es = {
+    'tray.open': 'Abrir Fanet',
+    'tray.quit': 'Cerrar Fanet',
     'nav.library': 'Biblioteca',
     'nav.skin': 'Skin',
     'nav.server': 'Servidor',
@@ -198,6 +200,8 @@ export const es = {
     'settings.light': 'Claro',
     'settings.oled': 'OLED',
     'settings.syncSystem': 'Sincronizar con el sistema',
+    'settings.reducedMotion': 'Reducir movimiento',
+    'settings.reducedMotionDesc': 'Desactiva las animaciones y transiciones de la interfaz.',
     'settings.soon': 'Pronto',
     'settings.syncThemeTitle': 'Sincronizar tema entre dispositivos',
     'settings.syncThemeDesc': 'Usa este tema donde inicies sesión. Desactívalo para otro tema aquí.',

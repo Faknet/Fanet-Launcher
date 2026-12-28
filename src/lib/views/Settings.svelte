@@ -5,7 +5,7 @@
   import Icon from '../components/Icon.svelte';
   import {
     settings, javas, settingsError, loadSettings, loadJavas, saveSettings,
-    account, logout, loginOpen, theme, confirmDelete, settingsOpen, showSnapshots
+    account, logout, loginOpen, theme, reducedMotion, confirmDelete, settingsOpen, showSnapshots
   } from '../stores.js';
 
   const langNames = { tr: 'Türkçe', en: 'English (US)', de: 'Deutsch', es: 'Español' };
@@ -112,7 +112,7 @@
       </div>
     {/each}
     <div class="px-3 pt-2 text-[11px] text-gray-600 leading-relaxed">
-      Fanet Launcher 0.1.0-alpha<br />Windows x64
+      Fanet Launcher 0.1.2<br />Windows x64
     </div>
   </nav>
 
@@ -128,7 +128,7 @@
           class="rounded-xl overflow-hidden border text-left transition-colors {$theme === 'dark' ? 'border-[#00ff88]' : 'border-[#2a2a2a] hover:border-[#3a3a3a]'}"
           on:click={() => theme.set('dark')}
         >
-          <div class="bg-[#1a1a1a] p-4">
+          <div data-theme-preview class="bg-[#1a1a1a] p-4">
             <div class="bg-[#0a0a0a] rounded-xl p-3 flex items-center gap-3">
               <div class="w-8 h-8 rounded bg-[#2a2a2a] shrink-0"></div>
               <div class="flex-1 space-y-2">
@@ -141,9 +141,12 @@
             <span class="mr-2 w-3.5 h-3.5 rounded-full border-2 {$theme === 'dark' ? 'border-[#00ff88] bg-[#00ff88]/40' : 'border-gray-600'}"></span>{$t('settings.dark')}
           </div>
         </button>
-        <!-- Light (yakinda) -->
-        <button disabled class="rounded-xl overflow-hidden border border-[#2a2a2a] text-left opacity-50 cursor-not-allowed" title={$t('settings.soon')}>
-          <div class="bg-white p-4">
+        <!-- Light -->
+        <button
+          class="rounded-xl overflow-hidden border text-left transition-colors {$theme === 'light' ? 'border-[#00ff88]' : 'border-[#2a2a2a] hover:border-[#3a3a3a]'}"
+          on:click={() => theme.set('light')}
+        >
+          <div data-theme-preview class="bg-white p-4">
             <div class="bg-gray-100 rounded-xl p-3 flex items-center gap-3">
               <div class="w-8 h-8 rounded bg-white border border-gray-200 shrink-0"></div>
               <div class="flex-1 space-y-2">
@@ -152,9 +155,8 @@
               </div>
             </div>
           </div>
-          <div class="bg-[#141414] px-4 py-2.5 text-sm font-semibold text-gray-300 flex items-center">
-            <span class="mr-2 w-3.5 h-3.5 rounded-full border-2 border-gray-600"></span>{$t('settings.light')}
-            <span class="ml-2 text-[10px] px-1.5 py-0.5 rounded-full bg-[#2a2a2a] text-gray-400 font-bold">{$t('settings.soon')}</span>
+          <div class="bg-[#141414] px-4 py-2.5 text-sm font-semibold {$theme === 'light' ? 'text-[#00ff88]' : 'text-gray-300'} flex items-center">
+            <span class="mr-2 w-3.5 h-3.5 rounded-full border-2 {$theme === 'light' ? 'border-[#00ff88] bg-[#00ff88]/40' : 'border-gray-600'}"></span>{$t('settings.light')}
           </div>
         </button>
         <!-- OLED -->
@@ -162,7 +164,7 @@
           class="rounded-xl overflow-hidden border text-left transition-colors {$theme === 'oled' ? 'border-[#00ff88]' : 'border-[#2a2a2a] hover:border-[#3a3a3a]'}"
           on:click={() => theme.set('oled')}
         >
-          <div class="bg-black p-4">
+          <div data-theme-preview class="bg-black p-4">
             <div class="bg-[#0b0b0b] rounded-xl p-3 flex items-center gap-3 border border-black">
               <div class="w-8 h-8 rounded bg-[#111] shrink-0"></div>
               <div class="flex-1 space-y-2">
@@ -175,31 +177,56 @@
             <span class="mr-2 w-3.5 h-3.5 rounded-full border-2 {$theme === 'oled' ? 'border-[#00ff88] bg-[#00ff88]/40' : 'border-gray-600'}"></span>{$t('settings.oled')}
           </div>
         </button>
-        <!-- Sync with system (yakinda) -->
-        <button disabled class="rounded-xl overflow-hidden border border-[#2a2a2a] text-left opacity-50 cursor-not-allowed" title={$t('settings.soon')}>
-          <div class="bg-[#1a1a1a] p-4">
-            <div class="bg-[#0a0a0a] rounded-xl p-3 flex items-center gap-3">
-              <div class="w-8 h-8 rounded bg-[#2a2a2a] shrink-0"></div>
-              <div class="flex-1 space-y-2">
-                <div class="h-2 rounded bg-gray-500/70"></div>
-                <div class="h-2 w-2/3 rounded bg-gray-500/50"></div>
+        <!-- Sync with system -->
+        <button
+          class="rounded-xl overflow-hidden border text-left transition-colors {$theme === 'system' ? 'border-[#00ff88]' : 'border-[#2a2a2a] hover:border-[#3a3a3a]'}"
+          on:click={() => theme.set('system')}
+        >
+          <div data-theme-preview class="grid grid-cols-2">
+            <div class="bg-[#1a1a1a] p-4 pr-1.5">
+              <div class="bg-[#0a0a0a] rounded-l-xl p-3 pr-1 flex items-center gap-2">
+                <div class="w-7 h-7 rounded bg-[#2a2a2a] shrink-0"></div>
+                <div class="flex-1 space-y-2">
+                  <div class="h-2 rounded bg-gray-500/70"></div>
+                  <div class="h-2 w-2/3 rounded bg-gray-500/50"></div>
+                </div>
+              </div>
+            </div>
+            <div class="bg-white p-4 pl-1.5">
+              <div class="bg-gray-100 rounded-r-xl p-3 pl-2 space-y-2 h-full flex flex-col justify-center">
+                <div class="h-2 rounded bg-gray-800"></div>
+                <div class="h-2 w-2/3 rounded bg-gray-500"></div>
               </div>
             </div>
           </div>
-          <div class="bg-[#141414] px-4 py-2.5 text-sm font-semibold text-gray-300 flex items-center">
-            <span class="mr-2 w-3.5 h-3.5 rounded-full border-2 border-gray-600"></span>{$t('settings.syncSystem')}
-            <span class="ml-2 text-[10px] px-1.5 py-0.5 rounded-full bg-[#2a2a2a] text-gray-400 font-bold">{$t('settings.soon')}</span>
+          <div class="bg-[#141414] px-4 py-2.5 text-sm font-semibold {$theme === 'system' ? 'text-[#00ff88]' : 'text-gray-300'} flex items-center">
+            <span class="mr-2 w-3.5 h-3.5 rounded-full border-2 {$theme === 'system' ? 'border-[#00ff88] bg-[#00ff88]/40' : 'border-gray-600'}"></span>{$t('settings.syncSystem')}
           </div>
         </button>
       </div>
-      <div class="flex items-center justify-between gap-4 opacity-50">
-        <div>
-          <div class="text-white text-sm font-bold">{$t('settings.syncThemeTitle')}</div>
-          <p class="text-xs text-gray-500 mt-0.5">{$t('settings.syncThemeDesc')}</p>
+      <div class="space-y-4">
+        <div class="flex items-center justify-between gap-4">
+          <div>
+            <div class="text-white text-sm font-bold">{$t('settings.reducedMotion')}</div>
+            <p class="text-xs text-gray-500 mt-0.5">{$t('settings.reducedMotionDesc')}</p>
+          </div>
+          <button
+            class="w-11 h-6 rounded-full shrink-0 transition-colors {$reducedMotion ? 'bg-[#00ff88]' : 'bg-[#2a2a2a]'}"
+            on:click={() => reducedMotion.set(!$reducedMotion)}
+            aria-label={$t('settings.reducedMotion')}
+          >
+            <span class="toggle-knob block w-5 h-5 m-0.5 rounded-full bg-white {$reducedMotion ? 'translate-x-5' : ''}"></span>
+          </button>
         </div>
-        <button disabled class="w-11 h-6 rounded-full bg-[#2a2a2a] shrink-0 cursor-not-allowed" title={$t('settings.soon')}>
-          <span class="block w-5 h-5 m-0.5 rounded-full bg-gray-500"></span>
-        </button>
+        <div class="flex items-center justify-between gap-4 opacity-50">
+          <div>
+            <div class="text-white text-sm font-bold">{$t('settings.syncThemeTitle')}</div>
+            <p class="text-xs text-gray-500 mt-0.5">{$t('settings.syncThemeDesc')}</p>
+          </div>
+          <button disabled class="w-11 h-6 rounded-full bg-[#2a2a2a] shrink-0 cursor-not-allowed" title={$t('settings.soon')}>
+            <span class="block w-5 h-5 m-0.5 rounded-full bg-gray-500"></span>
+          </button>
+        </div>
       </div>
 
     {:else if section === 'features'}
