@@ -1,6 +1,6 @@
 [package]
 name = "fanet-launcher"
-version = "0.1.2"
+version = "0.1.3"
 description = "Fanet Launcher - hafif, acik kaynak Minecraft launcher"
 authors = ["Faknet"]
 edition = "2021"
