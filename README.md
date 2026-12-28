@@ -8,6 +8,17 @@ Fanet Launcher is a desktop Minecraft launcher and local server manager built wi
 - **Unified Modrinth and CurseForge browsing** — Search mods, modpacks, resource packs, data packs, and shaders without entering personal API keys, inspect descriptions and filterable version tables, and install files directly into any instance (including one-click Iris + Sodium setup for Fabric).
 - **Built-in local server manager** — Download and run local Paper, Vanilla, Fabric, or Forge servers with system-RAM-capped allocation, EULA and `server.properties` editing, live console/chat, file management, and live RAM/CPU/player metrics.
 
+## Resource Usage
+
+Windows Task Manager snapshots comparing background/idle resource usage (CPU, Memory, Disk, Network):
+
+| Launcher | Snapshot |
+|---|---|
+| **Fanet Launcher** | ![Fanet Launcher Task Manager usage](.github/assets/task-manager-fanet.png) |
+| **Modrinth App** | ![Modrinth App Task Manager usage](.github/assets/task-manager-modrinth.png) |
+
+*Values vary by hardware, active state, and OS version.*
+
 ## Tech Stack
 
 | Layer | Technologies |
