@@ -25,7 +25,7 @@ Fanet Launcher is a desktop Minecraft launcher and local server manager built wi
 
 ## Build From Source
 
-No prebuilt GitHub Release binaries are published yet. To run or package the launcher locally:
+To run or package the launcher locally:
 
 ```bash
 git clone https://github.com/Faknet/Fanet-Launcher.git
