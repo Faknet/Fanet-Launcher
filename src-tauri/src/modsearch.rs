@@ -269,7 +269,7 @@ fn loaders_q(loader: Option<&str>) -> String {
 
 // ---------- CurseForge (Cloudflare Worker proxy uzerinden) ----------
 
-const CF_API_BASE: &str = "https://fanet-cf-proxy.aksoy-ercan59.workers.dev";
+const CF_API_BASE: &str = "https://curseforge.faknet-business.workers.dev";
 
 #[derive(Deserialize)]
 struct CfWrap<T> {
