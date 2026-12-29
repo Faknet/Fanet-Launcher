@@ -39,7 +39,7 @@ Windows Task Manager snapshots comparing background/idle resource usage (CPU, Me
 To run or package the launcher locally:
 
 ```bash
-git clone https://github.com/Faknet/Fanet-Launcher.git
+git clone https://github.com/nureinhuhn/Fanet-Launcher.git
 cd Fanet-Launcher
 npm install
 npm run tauri dev
