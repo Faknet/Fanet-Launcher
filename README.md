@@ -19,6 +19,13 @@ Windows Task Manager snapshots comparing background/idle resource usage (CPU, Me
 
 *Values vary by hardware, active state, and OS version.*
 
+## Installation
+
+Download the latest Windows x64 installer (`Fanet.Launcher_*_x64-setup.exe`) from the [Releases](https://github.com/nureinhuhn/Fanet-Launcher/releases) page.
+
+> [!IMPORTANT]
+> **Windows SmartScreen notice:** Release binaries are not yet code-signed, so Windows Defender SmartScreen may display an "Unknown publisher" warning on first run. Click **More info** -> **Run anyway** to continue, or compile the launcher yourself using the [Build From Source](#build-from-source) steps below.
+
 ## Tech Stack
 
 | Layer | Technologies |
