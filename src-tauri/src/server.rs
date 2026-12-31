@@ -141,6 +141,135 @@ pub struct ServerStats {
     pub players: Option<i64>,
 }
 
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct ServerOverview {
+    pub server: GameServer,
+    pub running: bool,
+    pub installed: bool,
+    pub eula: bool,
+    pub address: String,
+    pub icon: Option<String>,
+    pub stats: ServerStats,
+}
+
+fn read_players_tail(log_path: &std::path::Path) -> Option<i64> {
+    use std::io::{Read as _, Seek as _, SeekFrom};
+    let mut f = fs::File::open(log_path).ok()?;
+    let len = f.metadata().ok()?.len();
+    let tail = len.min(64 * 1024);
+    if len > tail {
+        let _ = f.seek(SeekFrom::End(-(tail as i64)));
+    }
+    let mut raw = Vec::with_capacity(tail as usize);
+    f.read_to_end(&mut raw).ok()?;
+    let text = String::from_utf8_lossy(&raw);
+    let lines: Vec<&str> = text.lines().collect();
+    let start = lines.len().saturating_sub(500);
+    let mut n: i64 = 0;
+    for l in &lines[start..] {
+        if l.contains("joined the game") {
+            n += 1;
+        } else if l.contains("left the game") {
+            n -= 1;
+        }
+    }
+    Some(n.max(0))
+}
+
+fn read_address_dir(dir: &std::path::Path) -> String {
+    let mut port = "25565".to_string();
+    if let Ok(raw) = fs::read_to_string(dir.join("server.properties")) {
+        for line in raw.lines() {
+            let t = line.trim();
+            if let Some(v) = t.strip_prefix("server-port=") {
+                let v = v.trim();
+                if !v.is_empty() && v.chars().all(|c| c.is_ascii_digit()) {
+                    port = v.to_string();
+                }
+                break;
+            }
+        }
+    }
+    format!("localhost:{port}")
+}
+
+fn read_icon_dir(dir: &std::path::Path) -> Option<String> {
+    use base64::Engine as _;
+    let path = dir.join("server-icon.png");
+    if !path.is_file() {
+        return None;
+    }
+    let bytes = fs::read(&path).ok()?;
+    if bytes.is_empty() || bytes.len() > 2 * 1024 * 1024 {
+        return None;
+    }
+    let b64 = base64::engine::general_purpose::STANDARD.encode(bytes);
+    Some(format!("data:image/png;base64,{b64}"))
+}
+
+/// Tek IPC'de tum sunucu kart ozetleri (ikon, adres, kurulum, EULA, canli durum).
+#[tauri::command]
+pub async fn list_servers_overview(app: tauri::AppHandle) -> Result<Vec<ServerOverview>, String> {
+    tokio::task::spawn_blocking(move || {
+        let servers = read_servers(&app)?;
+        let mut pids: Vec<(usize, sysinfo::Pid)> = Vec::new();
+        let mut out = Vec::with_capacity(servers.len());
+
+        for (idx, s) in servers.into_iter().enumerate() {
+            let dir = server_dir(&app, &s.id)?;
+            let pid: Option<u32> = fs::read_to_string(dir.join("last.pid"))
+                .ok()
+                .and_then(|r| r.trim().parse().ok());
+            let running = pid.is_some_and(crate::launcher::is_pid_alive);
+            if running {
+                if let Some(p) = pid {
+                    pids.push((idx, sysinfo::Pid::from_u32(p)));
+                }
+            }
+            let installed = dir.join("server.jar").is_file();
+            let eula = fs::read_to_string(dir.join("eula.txt"))
+                .map(|raw| raw.lines().any(|l| l.trim() == "eula=true"))
+                .unwrap_or(false);
+            let address = read_address_dir(&dir);
+            let icon = read_icon_dir(&dir);
+            let players = read_players_tail(&dir.join("server.log"));
+            out.push(ServerOverview {
+                server: s,
+                running,
+                installed,
+                eula,
+                address,
+                icon,
+                stats: ServerStats {
+                    running,
+                    ram_mb: None,
+                    cpu: None,
+                    players,
+                },
+            });
+        }
+
+        if !pids.is_empty() {
+            let pid_list: Vec<sysinfo::Pid> = pids.iter().map(|(_, p)| *p).collect();
+            let mut sys = sysinfo::System::new();
+            sys.refresh_processes_specifics(
+                sysinfo::ProcessesToUpdate::Some(&pid_list),
+                true,
+                sysinfo::ProcessRefreshKind::nothing().with_memory(),
+            );
+            for (idx, spid) in pids {
+                if let Some(p) = sys.process(spid) {
+                    out[idx].stats.ram_mb = Some(p.memory() / 1024 / 1024);
+                }
+            }
+        }
+
+        Ok(out)
+    })
+    .await
+    .map_err(|e| format!("sunucular okunamadi: {e}"))?
+}
+
 /// Canli istatistik: RAM/CPU (isletim sisteminden) + oyuncu sayisi (log kuyrugu, best-effort).
 #[tauri::command]
 pub async fn server_stats(app: tauri::AppHandle, id: String) -> Result<ServerStats, String> {
@@ -153,14 +282,20 @@ pub async fn server_stats(app: tauri::AppHandle, id: String) -> Result<ServerSta
     let mut cpu = None;
     if running {
         if let Some(pid) = pid {
-            let mut sys = sysinfo::System::new_all();
-            tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+            let spid = sysinfo::Pid::from_u32(pid);
+            let mut sys = sysinfo::System::new();
             sys.refresh_processes_specifics(
-                sysinfo::ProcessesToUpdate::All,
+                sysinfo::ProcessesToUpdate::Some(&[spid]),
                 true,
                 sysinfo::ProcessRefreshKind::nothing().with_memory().with_cpu(),
             );
-            if let Some(p) = sys.process(sysinfo::Pid::from(pid as usize)) {
+            tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+            sys.refresh_processes_specifics(
+                sysinfo::ProcessesToUpdate::Some(&[spid]),
+                true,
+                sysinfo::ProcessRefreshKind::nothing().with_memory().with_cpu(),
+            );
+            if let Some(p) = sys.process(spid) {
                 ram_mb = Some(p.memory() / 1024 / 1024);
                 let c = p.cpu_usage();
                 if c > 0.0 {
@@ -169,23 +304,7 @@ pub async fn server_stats(app: tauri::AppHandle, id: String) -> Result<ServerSta
             }
         }
     }
-    // Oyuncu sayisi: log kuyrugundaki giris/cikis dengesi
-    let players = fs::read(dir.join("server.log"))
-        .ok()
-        .map(|raw| {
-            let text = String::from_utf8_lossy(&raw).to_string();
-            let lines: Vec<&str> = text.lines().collect();
-            let start = lines.len().saturating_sub(500);
-            let mut n: i64 = 0;
-            for l in &lines[start..] {
-                if l.contains("joined the game") {
-                    n += 1;
-                } else if l.contains("left the game") {
-                    n -= 1;
-                }
-            }
-            n.max(0)
-        });
+    let players = read_players_tail(&dir.join("server.log"));
     Ok(ServerStats {
         running,
         ram_mb,
@@ -432,17 +551,8 @@ fn normalize_icon(bytes: &[u8]) -> Result<Vec<u8>, String> {
 /// Sunucunun server-icon.png dosyasini data URI olarak dondurur (yoksa None).
 #[tauri::command]
 pub fn server_icon(app: tauri::AppHandle, id: String) -> Result<Option<String>, String> {
-    use base64::Engine as _;
-    let path = server_dir(&app, &id)?.join("server-icon.png");
-    if !path.is_file() {
-        return Ok(None);
-    }
-    let bytes = fs::read(&path).map_err(|e| format!("ikon okunamadi: {e}"))?;
-    if bytes.is_empty() || bytes.len() > 2 * 1024 * 1024 {
-        return Ok(None);
-    }
-    let b64 = base64::engine::general_purpose::STANDARD.encode(bytes);
-    Ok(Some(format!("data:image/png;base64,{b64}")))
+    let dir = server_dir(&app, &id)?;
+    Ok(read_icon_dir(&dir))
 }
 
 /// Sunucu ikonu secer (64x64'e cevrilir, server-icon.png yazilir).
@@ -611,7 +721,7 @@ async fn download_forge(app: &tauri::AppHandle, s: &mut GameServer) -> Result<()
         s.version, s.version
     );
     crate::minecraft::dl_retry(&url, &installer).await?;
-    let javas = crate::java::detect_java();
+    let javas = crate::java::detect_java().await;
     let java = crate::java::pick_java_for_minecraft(&s.version, &javas).map_err(|required| {
         format!("forge installer icin Java {required}+ gerekli.")
     })?;
@@ -907,20 +1017,7 @@ pub async fn restart_server(
 #[tauri::command]
 pub fn server_address(app: tauri::AppHandle, id: String) -> Result<String, String> {
     let dir = server_dir(&app, &id)?;
-    let mut port = "25565".to_string();
-    if let Ok(raw) = fs::read_to_string(dir.join("server.properties")) {
-        for line in raw.lines() {
-            let t = line.trim();
-            if let Some(v) = t.strip_prefix("server-port=") {
-                let v = v.trim();
-                if !v.is_empty() && v.chars().all(|c| c.is_ascii_digit()) {
-                    port = v.to_string();
-                }
-                break;
-            }
-        }
-    }
-    Ok(format!("localhost:{port}"))
+    Ok(read_address_dir(&dir))
 }
 
 /// Konsol kuyrugu (son 200 satir).
@@ -1200,7 +1297,6 @@ mod tests {
 
     #[test]
     fn promote_keeps_old_on_bad_hash() {
-        use std::io::Write as _;
         let dir = std::env::temp_dir().join("fanet-test-promote");
         let _ = std::fs::create_dir_all(&dir);
         std::fs::write(dir.join("server.jar"), b"eski-saglam").unwrap();

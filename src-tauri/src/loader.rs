@@ -141,7 +141,7 @@ pub(crate) async fn install_forge(
     dl_retry(&url, &installer).await?;
 
     // 3) Java sec ve installer'i headless calistir
-    let javas = detect_all();
+    let javas = detect_all().await;
     let java = pick_java_for_minecraft(game_version, &javas).map_err(|required| {
         format!(
             "forge installer icin Java {required}+ gerekli. Java kurun veya Ayarlar'dan java yolu secin."

@@ -85,8 +85,37 @@ pub fn set_efficiency_mode(enable: bool) {
 #[cfg(not(target_os = "windows"))]
 pub fn set_efficiency_mode(_enable: bool) {}
 
+#[cfg(target_os = "windows")]
+fn set_webview_memory_target(app: &AppHandle, low: bool) {
+    use webview2_com::Microsoft::Web::WebView2::Win32::{
+        ICoreWebView2_19, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW,
+        COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL,
+    };
+    use windows_core::Interface;
+
+    let Some(win) = app.get_webview_window("main") else {
+        return;
+    };
+    let level = if low {
+        COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW
+    } else {
+        COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL
+    };
+    let _ = win.with_webview(move |wv| unsafe {
+        if let Ok(core) = wv.controller().CoreWebView2() {
+            if let Ok(wv19) = core.cast::<ICoreWebView2_19>() {
+                let _ = wv19.SetMemoryUsageTargetLevel(level);
+            }
+        }
+    });
+}
+
+#[cfg(not(target_os = "windows"))]
+fn set_webview_memory_target(_app: &AppHandle, _low: bool) {}
+
 pub fn show_main_window(app: &AppHandle) {
     set_efficiency_mode(false);
+    set_webview_memory_target(app, false);
     if let Some(win) = app.get_webview_window("main") {
         let _ = win.show();
         let _ = win.unminimize();
@@ -98,6 +127,7 @@ pub fn hide_to_tray(app: &AppHandle) {
     if let Some(win) = app.get_webview_window("main") {
         let _ = win.hide();
     }
+    set_webview_memory_target(app, true);
     set_efficiency_mode(true);
 }
 

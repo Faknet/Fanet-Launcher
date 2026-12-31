@@ -53,8 +53,6 @@ fn now_secs() -> i64 {
 
 #[tauri::command]
 pub async fn import_mrpack(app: tauri::AppHandle) -> Result<crate::Profile, String> {
-    use tauri::Emitter as _;
-
     // 1) Dosya sec (Windows'ta sync rfd her thread'den calisir)
     let picked = tokio::task::spawn_blocking(|| {
         rfd::FileDialog::new()
@@ -66,9 +64,106 @@ pub async fn import_mrpack(app: tauri::AppHandle) -> Result<crate::Profile, Stri
     let Some(path) = picked else {
         return Err("iptal".into());
     };
+    import_mrpack_path(&app, &path).await
+}
+
+#[derive(Deserialize)]
+struct MrPackVer {
+    #[serde(default)]
+    loaders: Vec<String>,
+    #[serde(default)]
+    version_type: String,
+    #[serde(default)]
+    files: Vec<MrPackVerFile>,
+}
+
+#[derive(Deserialize)]
+struct MrPackVerFile {
+    #[serde(default)]
+    url: String,
+    #[serde(default)]
+    filename: String,
+    #[serde(default)]
+    primary: bool,
+}
+
+fn pick_mrpack_url(versions: &[MrPackVer]) -> Option<String> {
+    let pick_from = |release_only: bool| -> Option<String> {
+        for v in versions {
+            if release_only && v.version_type != "release" {
+                continue;
+            }
+            let supported = v.loaders.is_empty()
+                || v.loaders
+                    .iter()
+                    .any(|l| matches!(l.as_str(), "fabric" | "forge"));
+            if !supported {
+                continue;
+            }
+            let file = v
+                .files
+                .iter()
+                .find(|f| f.primary && f.filename.ends_with(".mrpack") && !f.url.is_empty())
+                .or_else(|| {
+                    v.files
+                        .iter()
+                        .find(|f| f.filename.ends_with(".mrpack") && !f.url.is_empty())
+                });
+            if let Some(f) = file {
+                return Some(f.url.clone());
+            }
+        }
+        None
+    };
+    pick_from(true).or_else(|| pick_from(false))
+}
+
+/// Modrinth proje ID'sinden en guncel uyumlu .mrpack surumunu indirip profil olarak kurar.
+#[tauri::command]
+pub async fn install_modrinth_modpack(
+    app: tauri::AppHandle,
+    project_id: String,
+) -> Result<crate::Profile, String> {
+    let id = project_id.trim();
+    if id.is_empty()
+        || id.len() > 64
+        || !id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+    {
+        return Err("gecersiz modpack id".into());
+    }
+    let versions: Vec<MrPackVer> = crate::minecraft::http()
+        .get(format!("https://api.modrinth.com/v2/project/{id}/version"))
+        .header("User-Agent", "FanetLauncher/0.1 (github.com/nureinhuhn/Fanet-Launcher)")
+        .send()
+        .await
+        .map_err(|e| format!("modpack surumleri alinamadi: {e}"))?
+        .error_for_status()
+        .map_err(|e| format!("Modrinth HTTP hata: {e}"))?
+        .json()
+        .await
+        .map_err(|e| format!("surum bilgisi cozulemedi: {e}"))?;
+
+    let url = pick_mrpack_url(&versions)
+        .ok_or_else(|| "bu modpack icin Fabric veya Forge destekli .mrpack surumu bulunamadi".to_string())?;
+
+    let tmp_dir = crate::minecraft::fanet_root(&app)?.join("tmp");
+    fs::create_dir_all(&tmp_dir).map_err(|e| format!("tmp klasoru olusturulamadi: {e}"))?;
+    let tmp_file = tmp_dir.join(format!("mrpack-{}.mrpack", uuid::Uuid::new_v4()));
+    dl_retry(&url, &tmp_file).await?;
+    let res = import_mrpack_path(&app, &tmp_file).await;
+    let _ = fs::remove_file(&tmp_file);
+    res
+}
+
+async fn import_mrpack_path(app: &tauri::AppHandle, path: &Path) -> Result<crate::Profile, String> {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+    use tauri::Emitter as _;
 
     // 2) Paketin kendini oku
-    let file = fs::File::open(&path).map_err(|e| format!("paket acilamadi: {e}"))?;
+    let file = fs::File::open(path).map_err(|e| format!("paket acilamadi: {e}"))?;
     let mut zip = zip::ZipArchive::new(file).map_err(|e| format!("paket bozuk zip: {e}"))?;
     let idx: MrpackIndex = {
         let mut raw = String::new();
@@ -88,22 +183,29 @@ pub async fn import_mrpack(app: tauri::AppHandle) -> Result<crate::Profile, Stri
         ("fabric", Some(v.clone()))
     } else if let Some(v) = idx.dependencies.get("forge") {
         ("forge", Some(v.clone()))
+    } else if idx.dependencies.contains_key("neoforge") {
+        return Err("NeoForge paketleri henuz desteklenmiyor".into());
     } else if idx.dependencies.contains_key("quilt-loader") {
         return Err("Quilt paketleri henuz desteklenmiyor".into());
     } else {
         ("vanilla", None)
     };
 
-    // 3) Profil olustur (isim cakismasini "Paket (2)" ile coz)
-    let mut profiles = crate::read_profiles(&app)?;
-    let mut name = idx.name.trim().to_string();
-    if name.is_empty() {
-        name = "Modrinth paketi".into();
-    }
-    let base = name.clone();
+    // 3) Profil olustur (isim cakismasini "Paket (2)" ile coz, 32 karakter siniri)
+    let mut profiles = crate::read_profiles(app)?;
+    let base_raw = idx.name.trim();
+    let base: String = if base_raw.is_empty() {
+        "Modrinth paketi".into()
+    } else {
+        base_raw.chars().take(32).collect()
+    };
+    let mut name = base.clone();
     let mut n = 2;
     while profiles.iter().any(|p| p.name.eq_ignore_ascii_case(&name)) {
-        name = format!("{base} ({n})");
+        let extra = format!(" ({n})");
+        let keep = 32usize.saturating_sub(extra.chars().count());
+        let trimmed: String = base.chars().take(keep).collect();
+        name = format!("{trimmed}{extra}");
         n += 1;
     }
     let mut profile = crate::Profile {
@@ -117,7 +219,7 @@ pub async fn import_mrpack(app: tauri::AppHandle) -> Result<crate::Profile, Stri
         last_played: None,
         play_minutes: 0,
     };
-    let inst = instance_dir(&app, &profile.id)?;
+    let inst = instance_dir(app, &profile.id)?;
     fs::create_dir_all(&inst).map_err(|e| format!("ornek klasoru olusturulamadi: {e}"))?;
 
     // 4) overrides/ klasorunu cikar (config, shaderpacks vb. dosyalar)
@@ -145,10 +247,11 @@ pub async fn import_mrpack(app: tauri::AppHandle) -> Result<crate::Profile, Stri
         crate::minecraft::copy_capped(&mut entry, &mut out, &mut left)
             .map_err(|e| format!("kopyalanamadi: {e}"))?;
     }
+    drop(zip);
 
-    // 5) Paket dosyalarini indir (client tarafinda istenmeyenleri atla)
-    let total = idx.files.len();
-    for (done, f) in idx.files.iter().enumerate() {
+    // 5) Paket dosyalarini indir (6 paralel is — client tarafinda istenmeyenleri atla)
+    let mut tasks: Vec<(String, PathBuf)> = Vec::new();
+    for f in &idx.files {
         if let Some(env) = &f.env {
             if env.client.as_deref() == Some("unsupported") {
                 continue;
@@ -160,22 +263,60 @@ pub async fn import_mrpack(app: tauri::AppHandle) -> Result<crate::Profile, Stri
         if let Some(parent) = dest.parent() {
             fs::create_dir_all(parent).map_err(|e| format!("klasor olusturulamadi: {e}"))?;
         }
-        dl_retry(url, &dest).await?;
-        let _ = app.emit("mrpack-progress", (done + 1, total));
+        tasks.push((url.clone(), dest));
+    }
+
+    let total = tasks.len();
+    let _ = app.emit("mrpack-progress", (0usize, total));
+    let sem = Arc::new(tokio::sync::Semaphore::new(6));
+    let done = Arc::new(AtomicUsize::new(0));
+    let mut set = tokio::task::JoinSet::new();
+
+    for (url, dest) in tasks {
+        let permit = sem.clone().acquire_owned().await.unwrap();
+        let app_ev = app.clone();
+        let done_c = done.clone();
+        set.spawn(async move {
+            let res = dl_retry(&url, &dest).await;
+            let cur = done_c.fetch_add(1, Ordering::Relaxed) + 1;
+            let _ = app_ev.emit("mrpack-progress", (cur, total));
+            drop(permit);
+            res
+        });
+    }
+
+    while let Some(joined) = set.join_next().await {
+        match joined {
+            Ok(Ok(())) => {}
+            Ok(Err(e)) => {
+                let _ = fs::remove_dir_all(&inst);
+                return Err(e);
+            }
+            Err(e) => {
+                let _ = fs::remove_dir_all(&inst);
+                return Err(format!("indirme gorevi hatasi: {e}"));
+            }
+        }
     }
 
     // 6) Yukleyici kur (fabric: paketin loader surumuyle)
     if loader != "vanilla" {
-        let id = if loader == "fabric" {
-            crate::loader::install_fabric(&app, &game, loader_dep.as_deref()).await?
+        let res = if loader == "fabric" {
+            crate::loader::install_fabric(app, &game, loader_dep.as_deref()).await
         } else {
-            crate::loader::install_forge(&app, &game, loader_dep.as_deref()).await?
+            crate::loader::install_forge(app, &game, loader_dep.as_deref()).await
         };
-        profile.loader_version = Some(id);
+        match res {
+            Ok(id) => profile.loader_version = Some(id),
+            Err(e) => {
+                let _ = fs::remove_dir_all(&inst);
+                return Err(e);
+            }
+        }
     }
 
     profiles.push(profile.clone());
-    crate::write_profiles(&app, &profiles)?;
+    crate::write_profiles(app, &profiles)?;
     Ok(profile)
 }
 

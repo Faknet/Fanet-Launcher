@@ -40,6 +40,8 @@ pub(crate) struct MsSession {
     pub(crate) mc_uuid: String, // tireli
     pub(crate) mc_token: String,
     pub(crate) expires_at: i64, // epoch sn
+    #[serde(default)]
+    pub(crate) legacy: bool,
 }
 
 fn now_secs() -> i64 {
@@ -102,25 +104,42 @@ fn delete_session(app: &tauri::AppHandle) {
     clear_mc_token();
 }
 
-fn keyring_entry() -> Result<keyring::Entry, String> {
-    keyring::Entry::new(KEYRING_SERVICE, KEYRING_ACCOUNT)
-        .map_err(|e| format!("keyring acilamadi: {e}"))
+fn kr_write(account: &str, value: &str) -> Result<(), String> {
+    // set_secret ham UTF-8 bayt yazar: Windows CredWriteW 2560 byte sinirinda UTF-16'nin 2 kati kapasite.
+    keyring::Entry::new(KEYRING_SERVICE, account)
+        .map_err(|e| format!("keyring acilamadi: {e}"))?
+        .set_secret(value.as_bytes())
+        .map_err(|e| format!("oturum bilgisi saklanamadi ({account}): {e}"))
+}
+
+fn kr_read(account: &str) -> Option<String> {
+    let entry = keyring::Entry::new(KEYRING_SERVICE, account).ok()?;
+    if let Ok(bytes) = entry.get_secret() {
+        if let Ok(s) = String::from_utf8(bytes) {
+            if !s.is_empty() {
+                return Some(s);
+            }
+        }
+    }
+    entry.get_password().ok().filter(|s| !s.is_empty())
+}
+
+fn kr_delete(account: &str) {
+    if let Ok(e) = keyring::Entry::new(KEYRING_SERVICE, account) {
+        let _ = e.delete_credential();
+    }
 }
 
 fn store_refresh(refresh: &str) -> Result<(), String> {
-    keyring_entry()?
-        .set_password(refresh)
-        .map_err(|e| format!("refresh token saklanamadi: {e}"))
+    kr_write(KEYRING_ACCOUNT, refresh)
 }
 
 fn read_refresh() -> Option<String> {
-    keyring_entry().ok()?.get_password().ok()
+    kr_read(KEYRING_ACCOUNT)
 }
 
 fn clear_refresh() {
-    if let Ok(e) = keyring_entry() {
-        let _ = e.delete_credential();
-    }
+    kr_delete(KEYRING_ACCOUNT);
 }
 
 const KEYRING_MC_TOKEN: &str = "mc-access-token";
@@ -128,40 +147,22 @@ const KEYRING_MC_NAME: &str = "mc-name";
 const KEYRING_MC_UUID: &str = "mc-uuid";
 
 fn store_mc_token(token: &str) -> Result<(), String> {
-    keyring::Entry::new(KEYRING_SERVICE, KEYRING_MC_TOKEN)
-        .map_err(|e| format!("keyring acilamadi: {e}"))?
-        .set_password(token)
-        .map_err(|e| format!("token saklanamadi: {e}"))
+    kr_write(KEYRING_MC_TOKEN, token)
 }
 
 fn read_mc_token() -> Option<String> {
-    keyring::Entry::new(KEYRING_SERVICE, KEYRING_MC_TOKEN)
-        .ok()?
-        .get_password()
-        .ok()
+    kr_read(KEYRING_MC_TOKEN)
 }
 
 /// Oturum kimligi (ad + uuid) keyring'de tutulur; dosyada yalnizca son kullanma kalir.
 fn store_mc_identity(name: &str, uuid: &str) -> Result<(), String> {
-    keyring::Entry::new(KEYRING_SERVICE, KEYRING_MC_NAME)
-        .map_err(|e| format!("keyring acilamadi: {e}"))?
-        .set_password(name)
-        .map_err(|e| format!("ad saklanamadi: {e}"))?;
-    keyring::Entry::new(KEYRING_SERVICE, KEYRING_MC_UUID)
-        .map_err(|e| format!("keyring acilamadi: {e}"))?
-        .set_password(uuid)
-        .map_err(|e| format!("uuid saklanamadi: {e}"))
+    kr_write(KEYRING_MC_NAME, name)?;
+    kr_write(KEYRING_MC_UUID, uuid)
 }
 
 fn read_mc_identity() -> Option<(String, String)> {
-    let name = keyring::Entry::new(KEYRING_SERVICE, KEYRING_MC_NAME)
-        .ok()?
-        .get_password()
-        .ok()?;
-    let uuid = keyring::Entry::new(KEYRING_SERVICE, KEYRING_MC_UUID)
-        .ok()?
-        .get_password()
-        .ok()?;
+    let name = kr_read(KEYRING_MC_NAME)?;
+    let uuid = kr_read(KEYRING_MC_UUID)?;
     if name.is_empty() || uuid.is_empty() {
         return None;
     }
@@ -170,9 +171,7 @@ fn read_mc_identity() -> Option<(String, String)> {
 
 fn clear_mc_token() {
     for account in [KEYRING_MC_TOKEN, KEYRING_MC_NAME, KEYRING_MC_UUID] {
-        if let Ok(e) = keyring::Entry::new(KEYRING_SERVICE, account) {
-            let _ = e.delete_credential();
-        }
+        kr_delete(account);
     }
 }
 
@@ -399,9 +398,37 @@ async fn refresh_ms_token(refresh: &str, client_id: &str) -> Result<(String, Str
     if let Some(e) = r.error {
         return Err(r.error_description.unwrap_or(e));
     }
-    match (r.access_token, r.refresh_token) {
-        (Some(a), Some(rf)) => Ok((a, rf)),
-        _ => Err("yenileme cevabi eksik".into()),
+    match r.access_token {
+        Some(a) => Ok((a, r.refresh_token.unwrap_or_else(|| refresh.to_string()))),
+        None => Err("yenileme cevabi eksik".into()),
+    }
+}
+
+async fn refresh_legacy_token(refresh: &str) -> Result<(String, String), String> {
+    let params = [
+        ("client_id", LEGACY_CLIENT_ID),
+        ("refresh_token", refresh),
+        ("grant_type", "refresh_token"),
+        ("redirect_uri", LEGACY_REDIRECT),
+        ("scope", LEGACY_SCOPE),
+    ];
+    let r: LegacyTokenResp = http()
+        .post("https://login.live.com/oauth20_token.srf")
+        .form(&params)
+        .send()
+        .await
+        .map_err(|e| format!("live yenileme istegi basarisiz: {e}"))?
+        .error_for_status()
+        .map_err(|e| format!("live yenileme HTTP hata: {e}"))?
+        .json()
+        .await
+        .map_err(|e| format!("live yenileme cevabi cozulemedi: {e}"))?;
+    if let Some(e) = r.error {
+        return Err(r.error_description.unwrap_or(e));
+    }
+    match r.access_token {
+        Some(a) => Ok((a, r.refresh_token.unwrap_or_else(|| refresh.to_string()))),
+        None => Err("live yenileme cevabi eksik".into()),
     }
 }
 
@@ -619,6 +646,7 @@ async fn establish_session(
     app: &tauri::AppHandle,
     ms_access: &str,
     ms_refresh: &str,
+    legacy: bool,
 ) -> Result<MsSession, String> {
     let (xbl, uhs1) = xbox_live(ms_access).await?;
     let (xsts_tok, uhs) = xsts(&xbl).await?;
@@ -630,22 +658,83 @@ async fn establish_session(
         mc_uuid: uuid,
         mc_token,
         expires_at: now_secs() + expires_in - 60,
+        legacy,
     };
     store_refresh(ms_refresh)?;
     save_session(app, &sess)?;
     Ok(sess)
 }
 
-pub(crate) async fn ensure_fresh_session(app: &tauri::AppHandle) -> Option<MsSession> {
-    let s = load_session(app)?;
-    if s.expires_at - TOKEN_MARGIN_SECS > now_secs() {
-        return Some(s);
-    }
-    // Suresi dolmus/dolmak uzere: refresh dene
-    let refresh = read_refresh()?;
+async fn refresh_with_fallback(
+    app: &tauri::AppHandle,
+    refresh: &str,
+    prefer_legacy: bool,
+) -> Result<MsSession, String> {
     let client_id = resolve_client_id(app, None);
-    let (ms_access, ms_refresh) = refresh_ms_token(&refresh, &client_id).await.ok()?;
-    establish_session(app, &ms_access, &ms_refresh).await.ok()
+    let first = if prefer_legacy {
+        refresh_legacy_token(refresh).await.map(|t| (t, true))
+    } else {
+        refresh_ms_token(refresh, &client_id).await.map(|t| (t, false))
+    };
+    let ((ms_access, ms_refresh), used_legacy) = match first {
+        Ok(v) => v,
+        Err(first_err) => {
+            let second = if prefer_legacy {
+                refresh_ms_token(refresh, &client_id).await.map(|t| (t, false))
+            } else {
+                refresh_legacy_token(refresh).await.map(|t| (t, true))
+            };
+            match second {
+                Ok(v) => v,
+                Err(_) => return Err(first_err),
+            }
+        }
+    };
+    establish_session(app, &ms_access, &ms_refresh, used_legacy).await
+}
+
+pub(crate) async fn force_refresh_session(app: &tauri::AppHandle) -> Result<MsSession, String> {
+    let prefer_legacy = load_session(app).map(|s| s.legacy).unwrap_or(false);
+    let refresh = read_refresh().ok_or("oturum suresi doldu — tekrar Microsoft girisi yapin")?;
+    refresh_with_fallback(app, &refresh, prefer_legacy).await
+}
+
+pub(crate) async fn ensure_fresh_session_res(app: &tauri::AppHandle) -> Result<MsSession, String> {
+    if let Some(s) = load_session(app) {
+        if s.expires_at - TOKEN_MARGIN_SECS > now_secs() {
+            return Ok(s);
+        }
+        // Suresi dolmus veya dolmak uzere: yenilemeyi dene
+        if let Some(refresh) = read_refresh() {
+            match refresh_with_fallback(app, &refresh, s.legacy).await {
+                Ok(fresh) => return Ok(fresh),
+                Err(e) => {
+                    // Henuz kesin dolmadiysa mevcut token'i kullanmaya devam et
+                    if s.expires_at > now_secs() {
+                        return Ok(s);
+                    }
+                    return Err(format!(
+                        "Microsoft oturumu yenilenemedi ({e}) — tekrar giris yapin"
+                    ));
+                }
+            }
+        }
+        if s.expires_at > now_secs() {
+            return Ok(s);
+        }
+        return Err("Microsoft oturumu suresi doldu — tekrar giris yapin".into());
+    }
+    // Oturum dosyasi/token eksikse bile keyring'deki refresh token ile kurtar
+    if let Some(refresh) = read_refresh() {
+        return refresh_with_fallback(app, &refresh, false)
+            .await
+            .map_err(|e| format!("Microsoft oturumu yenilenemedi ({e}) — tekrar giris yapin"));
+    }
+    Err("once Microsoft girisi yapin".into())
+}
+
+pub(crate) async fn ensure_fresh_session(app: &tauri::AppHandle) -> Option<MsSession> {
+    ensure_fresh_session_res(app).await.ok()
 }
 
 // ---------- Komutlar ----------
@@ -704,7 +793,7 @@ pub async fn ms_login(
 
     let code = wait_for_code(listener, &state).await?;
     let (ms_access, ms_refresh) = exchange_code(&code, &verifier, &redirect_uri, &client_id).await?;
-    let sess = establish_session(&app, &ms_access, &ms_refresh).await?;
+    let sess = establish_session(&app, &ms_access, &ms_refresh, false).await?;
     Ok(AuthStatus {
         signed_in: true,
         name: Some(sess.mc_name),
@@ -855,7 +944,7 @@ pub async fn legacy_login(app: tauri::AppHandle, code_input: String) -> Result<A
         (Some(a), Some(rf)) => (a, rf),
         _ => return Err("live token cevabi eksik".into()),
     };
-    let sess = establish_session(&app, &ms_access, &ms_refresh).await?;
+    let sess = establish_session(&app, &ms_access, &ms_refresh, true).await?;
     Ok(AuthStatus {
         signed_in: true,
         name: Some(sess.mc_name),
@@ -872,9 +961,7 @@ pub async fn upload_skin(app: tauri::AppHandle, variant: String) -> Result<(), S
     if variant != "classic" && variant != "slim" {
         return Err("gecersiz model (classic/slim)".into());
     }
-    let sess = ensure_fresh_session(&app)
-        .await
-        .ok_or("once Microsoft girisi yapin")?;
+    let sess = ensure_fresh_session_res(&app).await?;
     let picked = tokio::task::spawn_blocking(|| {
         rfd::FileDialog::new()
             .add_filter("Skin (.png)", &["png"])
@@ -887,7 +974,23 @@ pub async fn upload_skin(app: tauri::AppHandle, variant: String) -> Result<(), S
     };
     let bytes = fs::read(&path).map_err(|e| format!("dosya okunamadi: {e}"))?;
     check_png(&bytes)?;
-    push_skin_bytes(&sess.mc_token, bytes, &variant).await
+    push_skin_with_retry(&app, &sess.mc_token, bytes, &variant).await
+}
+
+pub(crate) async fn push_skin_with_retry(
+    app: &tauri::AppHandle,
+    mc_token: &str,
+    bytes: Vec<u8>,
+    variant: &str,
+) -> Result<(), String> {
+    match push_skin_bytes(mc_token, bytes.clone(), variant).await {
+        Ok(()) => Ok(()),
+        Err(e) if e.contains("(401") => {
+            let fresh = force_refresh_session(app).await?;
+            push_skin_bytes(&fresh.mc_token, bytes, variant).await
+        }
+        Err(e) => Err(e),
+    }
 }
 
 /// PNG imza + boyut kontrolu (skin dosyalari icin).
@@ -928,4 +1031,21 @@ pub(crate) async fn push_skin_bytes(
         return Err(format!("skin reddedildi ({status}): {snippet}"));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn keyring_persists_large_jwt_secret() {
+        // Gercek OS keyring dogrulamasi: iki ayri Entry ornegi arasinda 1600 byte JWT saklanip okunmali
+        let svc = "fanet-launcher-test";
+        let acct = format!("jwt-{}", uuid::Uuid::new_v4());
+        let big_jwt = "e".repeat(1600);
+        let w = keyring::Entry::new(svc, &acct).unwrap();
+        w.set_secret(big_jwt.as_bytes()).unwrap();
+        let r = keyring::Entry::new(svc, &acct).unwrap();
+        let got = String::from_utf8(r.get_secret().unwrap()).unwrap();
+        let _ = r.delete_credential();
+        assert_eq!(got, big_jwt);
+    }
 }

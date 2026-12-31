@@ -1,4 +1,4 @@
-import { writable } from 'svelte/store';
+import { writable, get } from 'svelte/store';
 import { invoke } from '@tauri-apps/api/core';
 
 // Tauri icinde miyiz? (tarayici onizlemede invoke yok)
@@ -36,6 +36,7 @@ export function goFwd() { _histGo(1); }
 
 // Profiller: { id, name, version, loader, createdAt, server, playMinutes }
 export const profiles = writable([]);
+export const profilesLoaded = writable(!isTauri);
 export const profilesError = writable('');
 
 // Rust Profile -> arayuz modeli (tek yerden, event/icin de kullanilir)
@@ -61,6 +62,152 @@ export function mergeProfile(p) {
 // Calisan oyunlar: { [profileId]: true }
 export const runningIds = writable({});
 
+// Surum kurulum durumu ve profil indirme ilerlemesi (tum gorunumler arasi ortak)
+export const installedVersions = writable({});
+// { [profileId]: { phase, done, total, pct, stage: 'downloading' | 'morphing' } }
+export const instanceDl = writable({});
+
+const activeVersionDls = new Map(); // version -> Promise<void>
+const activeProfileDls = new Set(); // profileId
+const checkedVersionSet = new Set();
+
+export function onDlProgress(payload) {
+    const { version, phase, done, total, pct: rawPct } = payload || {};
+    if (!version) return;
+    if (phase === 'done') {
+        installedVersions.update((m) => ({ ...m, [version]: true }));
+    }
+    const curProfiles = get(profiles) || [];
+    instanceDl.update((map) => {
+        let changed = false;
+        const next = { ...map };
+        for (const [pid, st] of Object.entries(map)) {
+            if (st.stage !== 'downloading') continue;
+            const prof = curProfiles.find((x) => x.id === pid);
+            if (!prof || prof.version !== version) continue;
+            const hasLoader = prof.loader !== 'vanilla' && !prof.loader_version;
+            const base = typeof rawPct === 'number' ? rawPct : 0;
+            const scaled = hasLoader
+                ? Math.round(4 + base * 0.86)
+                : Math.round(4 + base * 0.94);
+            const pct = Math.max(st.pct || 0, Math.min(hasLoader ? 90 : 98, scaled));
+            next[pid] = { ...st, phase, done, total, pct };
+            changed = true;
+        }
+        return changed ? next : map;
+    });
+}
+
+export async function checkVersionInstalled(version) {
+    if (!isTauri || !version || checkedVersionSet.has(version)) return;
+    checkedVersionSet.add(version);
+    try {
+        const st = await invoke('install_status', { version });
+        installedVersions.update((m) => ({ ...m, [version]: !!st.installed }));
+    } catch {
+        checkedVersionSet.delete(version);
+    }
+}
+
+async function ensureVersionDownloaded(version) {
+    if (activeVersionDls.has(version)) {
+        return activeVersionDls.get(version);
+    }
+    const job = (async () => {
+        const entry = await invoke('resolve_version', { version });
+        await invoke('download_minecraft', { version, manifestUrl: entry.url });
+        installedVersions.update((m) => ({ ...m, [version]: true }));
+    })();
+    activeVersionDls.set(version, job);
+    try {
+        await job;
+    } finally {
+        activeVersionDls.delete(version);
+    }
+}
+
+export async function downloadInstance(p, { silent = true } = {}) {
+    if (!isTauri || !p?.id || !p?.version) return false;
+    if (activeProfileDls.has(p.id)) return true;
+    activeProfileDls.add(p.id);
+    const needLoader = p.loader !== 'vanilla' && !p.loader_version;
+    try {
+        let alreadyInstalled = !!get(installedVersions)[p.version];
+        if (!alreadyInstalled) {
+            try {
+                const st = await invoke('install_status', { version: p.version });
+                alreadyInstalled = !!st.installed;
+                installedVersions.update((m) => ({ ...m, [p.version]: alreadyInstalled }));
+            } catch {}
+        }
+        if (alreadyInstalled && !needLoader) {
+            return true;
+        }
+
+        instanceDl.update((m) => ({
+            ...m,
+            [p.id]: {
+                phase: alreadyInstalled ? 'loader' : 'client',
+                done: 0,
+                total: 1,
+                pct: alreadyInstalled ? 35 : 5,
+                stage: 'downloading'
+            }
+        }));
+
+        if (!alreadyInstalled) {
+            await ensureVersionDownloaded(p.version);
+        }
+
+        if (needLoader) {
+            instanceDl.update((m) => ({
+                ...m,
+                [p.id]: {
+                    phase: 'loader',
+                    done: 0,
+                    total: 1,
+                    pct: Math.max(m[p.id]?.pct || 0, 92),
+                    stage: 'downloading'
+                }
+            }));
+            const updated = await invoke('install_loader', { profileId: p.id });
+            mergeProfile(updated);
+        }
+
+        // Bar %100'e tam dolsun, ardindan iki taraftan kuculup Play ikonuna donussun
+        instanceDl.update((m) => ({
+            ...m,
+            [p.id]: { phase: 'done', done: 1, total: 1, pct: 100, stage: 'downloading' }
+        }));
+        const rm = get(reducedMotion);
+        if (!rm) {
+            await new Promise((r) => setTimeout(r, 200));
+            instanceDl.update((m) => ({
+                ...m,
+                [p.id]: { phase: 'done', done: 1, total: 1, pct: 100, stage: 'morphing' }
+            }));
+            await new Promise((r) => setTimeout(r, 560));
+        }
+        instanceDl.update((m) => {
+            const n = { ...m };
+            delete n[p.id];
+            return n;
+        });
+        return true;
+    } catch (e) {
+        instanceDl.update((m) => {
+            const n = { ...m };
+            delete n[p.id];
+            return n;
+        });
+        if (!silent) throw e;
+        showToast(`${p.name}: ${e}`, 'crash');
+        return false;
+    } finally {
+        activeProfileDls.delete(p.id);
+    }
+}
+
 // Basit toast bildirimi: { text, kind: 'ok' | 'crash' }
 export const toast = writable(null);
 let toastTimer = null;
@@ -71,30 +218,41 @@ export function showToast(text, kind = 'ok') {
 }
 
 export async function loadProfiles() {
-    if (!isTauri) return;
+    if (!isTauri) {
+        profilesLoaded.set(true);
+        return;
+    }
     try {
         const list = await invoke('list_profiles');
         profiles.set(list.map(mapProfile));
         profilesError.set('');
     } catch (e) {
         profilesError.set(String(e));
+    } finally {
+        profilesLoaded.set(true);
     }
 }
 
 export async function addProfile(p) {
     if (!isTauri) {
         // tarayici onizleme: bellek ici
-        profiles.update((list) => [...list, { ...p, id: crypto.randomUUID(), createdAt: Date.now() }]);
-        return;
+        const local = { ...p, id: crypto.randomUUID(), createdAt: Date.now() };
+        profiles.update((list) => [...list, local]);
+        return local;
     }
     try {
         const created = await invoke('create_profile', {
             input: { name: p.name, version: p.version, loader: p.loader }
         });
-        profiles.update((list) => [...list, mapProfile(created)]);
+        const mapped = mapProfile(created);
+        profiles.update((list) => [...list, mapped]);
         profilesError.set('');
+        // Yeni olusturulan ornegi arka planda otomatik indir
+        downloadInstance(mapped);
+        return mapped;
     } catch (e) {
         profilesError.set(String(e));
+        return null;
     }
 }
 
@@ -148,12 +306,29 @@ export const modSearchQuery = writable('');
 export const serverFocus = writable(null);
 export const serverBackReq = writable(0);
 
+// Sunucu listesi ve kart ozetleri onbellegi (sekme degisince yeniden tarama/flash olmaz)
+export const serverCache = writable({
+    loaded: false,
+    servers: [],
+    running: {},
+    installed: {},
+    eulas: {},
+    addrs: {},
+    stats: {},
+    icons: {}
+});
+
 export function openInstance(p) {
     selectedInstance.set(p);
     view.set('instance');
 }
-// Ayarlar overlay penceresi
+// Ayarlar overlay penceresi ve hedef sekmesi
 export const settingsOpen = writable(false);
+export const settingsSection = writable('appearance');
+export function openSettings(section = 'appearance') {
+    settingsSection.set(section);
+    settingsOpen.set(true);
+}
 
 // --- Yerel arayuz tercihleri (localStorage) ---
 function storedPref(key, fallback) {
@@ -217,8 +392,50 @@ confirmDelete.subscribe((v) => persistPref('fanet-confirmdel', v ? '1' : '0'));
 export const setupDone = writable(storedPref('fanet-setup-done', '0') === '1');
 setupDone.subscribe((v) => persistPref('fanet-setup-done', v ? '1' : '0'));
 
+// Kayitli hesap listesi (token/sir icermez — yalnizca ad, tip ve uuid; MS sirri keyring'de)
+function loadSavedAccounts() {
+    try {
+        const raw = localStorage.getItem('fanet-accounts');
+        const arr = raw ? JSON.parse(raw) : [];
+        return Array.isArray(arr) ? arr.filter((x) => x && x.name && x.type) : [];
+    } catch {
+        return [];
+    }
+}
+
+export const savedAccounts = writable(loadSavedAccounts());
+savedAccounts.subscribe((list) => {
+    try { localStorage.setItem('fanet-accounts', JSON.stringify(list)); } catch {}
+});
+
+export function accountKey(a) {
+    if (!a) return '';
+    return `${a.type}:${String(a.uuid || a.name).toLowerCase()}`;
+}
+
+function rememberAccount(a) {
+    if (!a?.name || !a?.type) return;
+    const key = accountKey(a);
+    const entry = { key, name: a.name, type: a.type, uuid: a.uuid || null };
+    savedAccounts.update((list) => {
+        const rest = list.filter((x) => x.key !== key);
+        return [entry, ...rest].slice(0, 12);
+    });
+    persistPref('fanet-last-account', key);
+}
+
+export function forgetAccount(key) {
+    savedAccounts.update((list) => list.filter((x) => x.key !== key));
+    if (storedPref('fanet-last-account', '') === key) {
+        persistPref('fanet-last-account', '');
+    }
+}
+
 export function mockLogin(name) {
-    account.set({ name: name || 'Oyuncu', type: 'offline', loginAt: Date.now() });
+    const clean = (name || 'Oyuncu').trim() || 'Oyuncu';
+    const acc = { name: clean, type: 'offline', loginAt: Date.now() };
+    account.set(acc);
+    rememberAccount(acc);
 }
 
 export async function msLogin() {
@@ -228,7 +445,9 @@ export async function msLogin() {
     try {
         const st = await invoke('ms_login', { clientId: null });
         if (st.signed_in) {
-            account.set({ name: st.name, uuid: st.uuid, type: 'microsoft', loginAt: Date.now() });
+            const acc = { name: st.name, uuid: st.uuid, type: 'microsoft', loginAt: Date.now() };
+            account.set(acc);
+            rememberAccount(acc);
         }
     } catch (e) {
         authError.set(String(e));
@@ -256,7 +475,9 @@ export async function legacyLogin(code) {
     try {
         const st = await invoke('legacy_login', { codeInput: code });
         if (st.signed_in) {
-            account.set({ name: st.name, uuid: st.uuid, type: 'microsoft', loginAt: Date.now() });
+            const acc = { name: st.name, uuid: st.uuid, type: 'microsoft', loginAt: Date.now() };
+            account.set(acc);
+            rememberAccount(acc);
         }
     } catch (e) {
         authError.set(String(e));
@@ -265,20 +486,68 @@ export async function legacyLogin(code) {
     }
 }
 
+export async function switchAccount(entry) {
+    if (!entry) return;
+    if (entry.type === 'offline') {
+        mockLogin(entry.name);
+        return;
+    }
+    if (isTauri) {
+        try {
+            const st = await invoke('auth_status');
+            if (st.signed_in && (!entry.uuid || st.uuid === entry.uuid || st.name === entry.name)) {
+                const acc = { name: st.name, uuid: st.uuid, type: 'microsoft', loginAt: Date.now() };
+                account.set(acc);
+                rememberAccount(acc);
+                return;
+            }
+        } catch {}
+    }
+    await msLogin();
+}
+
 export async function refreshAuth() {
-    if (!isTauri) return;
-    try {
-        const st = await invoke('auth_status');
-        if (st.signed_in) {
-            account.set({ name: st.name, uuid: st.uuid, type: 'microsoft', loginAt: Date.now() });
+    const lastKey = storedPref('fanet-last-account', '');
+    if (isTauri) {
+        try {
+            const st = await invoke('auth_status');
+            if (st.signed_in) {
+                const msAcc = { name: st.name, uuid: st.uuid, type: 'microsoft', loginAt: Date.now() };
+                // MS hesabini listede tut; son secilen offline hesap degilse MS'i aktif et
+                const saved = get(savedAccounts);
+                const lastOffline = lastKey.startsWith('offline:') && saved.find((x) => x.key === lastKey);
+                if (lastOffline) {
+                    const msKey = accountKey(msAcc);
+                    savedAccounts.update((list) => {
+                        if (list.some((x) => x.key === msKey)) return list;
+                        return [...list, { key: msKey, name: msAcc.name, type: 'microsoft', uuid: msAcc.uuid }];
+                    });
+                    account.set({ name: lastOffline.name, type: 'offline', loginAt: Date.now() });
+                } else {
+                    account.set(msAcc);
+                    rememberAccount(msAcc);
+                }
+                return;
+            }
+        } catch {}
+    }
+    if (lastKey.startsWith('offline:')) {
+        const saved = get(savedAccounts).find((x) => x.key === lastKey);
+        if (saved) {
+            account.set({ name: saved.name, type: 'offline', loginAt: Date.now() });
         }
-    } catch {}
+    }
 }
 
 export async function logout() {
-    if (isTauri) {
-        try { await invoke('ms_logout'); } catch {}
+    const cur = get(account);
+    if (cur?.type === 'microsoft') {
+        if (isTauri) {
+            try { await invoke('ms_logout'); } catch {}
+        }
+        forgetAccount(accountKey(cur));
     }
+    persistPref('fanet-last-account', '');
     account.set(null);
 }
 

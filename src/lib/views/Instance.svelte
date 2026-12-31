@@ -24,6 +24,9 @@
   let editOpen = false;
   let offlineName = '';
   let busyFile = null;
+  let selectedMods = {}; // modKey(m) -> true
+  let lastPickIdx = -1;
+  let bulkBusy = false;
   let backups = [];
   let backupBusy = false;
   let addingWorld = false;
@@ -79,6 +82,7 @@
 
   async function loadAll() {
     if (!p || !isTauri) return;
+    clearSelection();
     modsError = '';
     try {
       mods = await invoke('list_instance_mods', { profileId: p.id });
@@ -188,19 +192,29 @@
     } catch {}
   }
 
+  let confirmDialog = null; // { kind: 'danger' | 'restore', title, subtitle, desc, confirmLabel, run }
+
   async function doRestore(name) {
     if (!p) return;
-    if (!window.confirm(`${$t('instance.restore')} — ${name}?\n${$t('instance.restoreNote')}`)) return;
-    backupBusy = true;
-    try {
-      await invoke('restore_backup', { profileId: p.id, name });
-      worlds = await invoke('list_instance_dir', { profileId: p.id, sub: 'saves' });
-      showToast($t('instance.restored'));
-    } catch (e) {
-      showToast(String(e), 'crash');
-    } finally {
-      backupBusy = false;
-    }
+    confirmDialog = {
+      kind: 'restore',
+      title: $t('instance.restore'),
+      subtitle: name,
+      desc: $t('instance.restoreNote'),
+      confirmLabel: $t('instance.restore'),
+      run: async () => {
+        backupBusy = true;
+        try {
+          await invoke('restore_backup', { profileId: p.id, name });
+          worlds = await invoke('list_instance_dir', { profileId: p.id, sub: 'saves' });
+          showToast($t('instance.restored'));
+        } catch (e) {
+          showToast(String(e), 'crash');
+        } finally {
+          backupBusy = false;
+        }
+      }
+    };
   }
 
   async function doShaders() {
@@ -237,14 +251,134 @@
     }
   }
 
-  async function delMod(m) {
-    if ($confirmDelete && !window.confirm(`${$t('library.delete')} — ${m.name}?`)) return;
+  function modKey(m) {
+    return String(m?.file || '').replace(/\.disabled$/, '');
+  }
+
+  $: selectedList = (mods || []).filter((m) => !!selectedMods[modKey(m)]);
+  $: allVisibleSelected = filteredMods.length > 0 && filteredMods.every((m) => !!selectedMods[modKey(m)]);
+  $: someVisibleSelected = filteredMods.some((m) => !!selectedMods[modKey(m)]);
+
+  function clearSelection() {
+    selectedMods = {};
+    lastPickIdx = -1;
+  }
+
+  function toggleSelectMod(m, idx, e = null) {
+    if (bulkBusy) return;
+    const next = { ...selectedMods };
+    if (e?.shiftKey && lastPickIdx >= 0 && lastPickIdx < filteredMods.length) {
+      const [lo, hi] = idx > lastPickIdx ? [lastPickIdx, idx] : [idx, lastPickIdx];
+      const targetVal = !selectedMods[modKey(m)];
+      for (let i = lo; i <= hi; i++) {
+        const k = modKey(filteredMods[i]);
+        if (targetVal) next[k] = true;
+        else delete next[k];
+      }
+    } else {
+      const k = modKey(m);
+      if (next[k]) delete next[k];
+      else next[k] = true;
+    }
+    lastPickIdx = idx;
+    selectedMods = next;
+  }
+
+  function toggleSelectAll() {
+    if (bulkBusy || filteredMods.length === 0) return;
+    const next = { ...selectedMods };
+    if (allVisibleSelected) {
+      for (const m of filteredMods) delete next[modKey(m)];
+    } else {
+      for (const m of filteredMods) next[modKey(m)] = true;
+    }
+    selectedMods = next;
+  }
+
+  async function bulkSetEnabled(enabled) {
+    const targets = selectedList.filter((m) => m.enabled !== enabled);
+    if (!p || bulkBusy || targets.length === 0) return;
+    bulkBusy = true;
+    modsError = '';
+    try {
+      for (const m of targets) {
+        await invoke('set_mod_enabled', { profileId: p.id, file: m.file, enabled });
+        const base = m.file.replace(/\.disabled$/, '').replace(/\.jar$/, '');
+        const newFile = enabled ? `${base}.jar` : `${base}.jar.disabled`;
+        mods = mods.map((x) => (x.file === m.file ? { ...x, file: newFile, enabled } : x));
+      }
+    } catch (e) {
+      modsError = String(e);
+    } finally {
+      bulkBusy = false;
+    }
+  }
+
+  async function runBulkDelete(targets) {
+    if (!p || bulkBusy || targets.length === 0) return;
+    bulkBusy = true;
+    modsError = '';
+    try {
+      const removed = new Set();
+      for (const m of targets) {
+        await invoke('delete_mod', { profileId: p.id, file: m.file });
+        removed.add(m.file);
+      }
+      mods = mods.filter((x) => !removed.has(x.file));
+      const next = { ...selectedMods };
+      for (const m of targets) delete next[modKey(m)];
+      selectedMods = next;
+    } catch (e) {
+      modsError = String(e);
+    } finally {
+      bulkBusy = false;
+    }
+  }
+
+  async function bulkDelete() {
+    const targets = [...selectedList];
+    if (!p || bulkBusy || targets.length === 0) return;
+    if ($confirmDelete) {
+      confirmDialog = {
+        kind: 'danger',
+        title: $t('library.delete'),
+        subtitle: `${targets.length} ${$t('instance.selected')}`,
+        desc: targets.slice(0, 4).map((m) => m.name).join(', ') + (targets.length > 4 ? ` +${targets.length - 4}` : ''),
+        confirmLabel: $t('library.delete'),
+        run: () => runBulkDelete(targets)
+      };
+      return;
+    }
+    await runBulkDelete(targets);
+  }
+
+  async function runDelMod(m) {
     try {
       await invoke('delete_mod', { profileId: p.id, file: m.file });
       mods = mods.filter((x) => x.file !== m.file);
+      if (selectedMods[modKey(m)]) {
+        const next = { ...selectedMods };
+        delete next[modKey(m)];
+        selectedMods = next;
+      }
     } catch (e) {
       modsError = String(e);
     }
+  }
+
+  async function delMod(m) {
+    if ($confirmDelete) {
+      confirmDialog = {
+        kind: 'danger',
+        title: $t('library.delete'),
+        subtitle: m.name,
+        desc: m.file,
+        confirmLabel: $t('library.delete'),
+        run: () => runDelMod(m)
+      };
+      return;
+    }
+    await runDelMod(m);
   }
 
   async function openLog(f) {
@@ -311,12 +445,33 @@
     }
   }
 
-  async function delInstance() {
+  async function runDelInstance() {
     if (!p) return;
-    if ($confirmDelete && !window.confirm(`${$t('library.delete')} — ${p.name}?`)) return;
     await removeProfile(p.id);
     selectedInstance.set(null);
     view.set('library');
+  }
+
+  async function delInstance() {
+    if (!p) return;
+    if ($confirmDelete) {
+      confirmDialog = {
+        kind: 'danger',
+        title: $t('library.deleteTitle'),
+        subtitle: `${p.name} • ${p.version} • ${p.loader}`,
+        desc: $t('library.deleteWarn'),
+        confirmLabel: $t('library.delete'),
+        run: runDelInstance
+      };
+      return;
+    }
+    await runDelInstance();
+  }
+
+  async function acceptConfirm() {
+    const fn = confirmDialog?.run;
+    confirmDialog = null;
+    if (fn) await fn();
   }
 
   const tabs = [
@@ -472,15 +627,73 @@
         </button>
       {/if}
     </div>
-    <div class="flex gap-2 mb-4">
+    <div class="flex items-center gap-2 mb-4 min-h-9 flex-wrap">
+      {#if filteredMods.length > 0}
+        <button
+          class="btn-press flex items-center gap-2 px-2.5 h-8 rounded border text-xs font-semibold transition-colors
+            {allVisibleSelected || someVisibleSelected ? 'border-[#00ff88]/50 text-white bg-[#00ff88]/10' : 'border-[#2a2a2a] text-gray-400 hover:text-white'}"
+          on:click={toggleSelectAll}
+          disabled={bulkBusy}
+          title={$t('instance.selectAll')}
+        >
+          <span class="w-4 h-4 rounded border flex items-center justify-center shrink-0
+            {allVisibleSelected ? 'bg-[#00ff88] border-[#00ff88] text-black' : someVisibleSelected ? 'bg-[#00ff88]/30 border-[#00ff88] text-[#00ff88]' : 'border-[#3a3a3a] text-transparent'}">
+            {#if allVisibleSelected}
+              <Icon name="check" size={11} />
+            {:else if someVisibleSelected}
+              <Icon name="minus" size={11} />
+            {/if}
+          </span>
+          <span>{$t('instance.selectAll')}</span>
+        </button>
+      {/if}
       {#each [['all', 'instance.filterAll'], ['on', 'instance.filterOn'], ['off', 'instance.filterOff']] as [f, k]}
         <button
-          class="btn-press px-3 py-1.5 rounded text-xs font-semibold border {modFilter === f ? 'bg-white text-black border-white' : 'text-gray-400 border-[#2a2a2a] hover:text-white'}"
+          class="btn-press px-3 h-8 rounded text-xs font-semibold border {modFilter === f ? 'bg-white text-black border-white' : 'text-gray-400 border-[#2a2a2a] hover:text-white'}"
           on:click={() => (modFilter = f)}
         >
           {$t(k)}
         </button>
       {/each}
+
+      {#if selectedList.length > 0}
+        <div class="flex items-center gap-1.5 ml-auto h-9 bg-[#1a1a1a] border border-[#2a2a2a] rounded-xl px-2 whitespace-nowrap">
+          <span class="text-xs font-semibold text-[#00ff88] px-1">{selectedList.length} {$t('instance.selected')}</span>
+          {#if selectedList.some((m) => !m.enabled)}
+            <button
+              class="btn-press px-2.5 h-7 rounded-lg bg-[#00ff88]/15 text-[#00ff88] hover:bg-[#00ff88] hover:text-black text-xs font-semibold disabled:opacity-40"
+              disabled={bulkBusy}
+              on:click={() => bulkSetEnabled(true)}
+            >
+              {$t('instance.enable')}
+            </button>
+          {/if}
+          {#if selectedList.some((m) => m.enabled)}
+            <button
+              class="btn-press px-2.5 h-7 rounded-lg bg-[#2a2a2a] text-gray-200 hover:bg-[#333] text-xs font-semibold disabled:opacity-40"
+              disabled={bulkBusy}
+              on:click={() => bulkSetEnabled(false)}
+            >
+              {$t('instance.disable')}
+            </button>
+          {/if}
+          <button
+            class="btn-press px-2.5 h-7 rounded-lg bg-red-500/15 text-red-400 hover:bg-red-500 hover:text-white text-xs font-semibold disabled:opacity-40 flex items-center gap-1"
+            disabled={bulkBusy}
+            on:click={bulkDelete}
+          >
+            <Icon name="trash" size={12} /> {$t('library.delete')}
+          </button>
+          <button
+            class="btn-press w-7 h-7 flex items-center justify-center rounded-lg text-gray-500 hover:text-white"
+            disabled={bulkBusy}
+            on:click={clearSelection}
+            aria-label="Clear selection"
+          >
+            <Icon name="x" size={13} />
+          </button>
+        </div>
+      {/if}
     </div>
     {#if modsError}
       <p class="text-red-400 text-sm mb-3">{modsError}</p>
@@ -496,9 +709,22 @@
         </button>
       </div>
     {:else}
-      <div class="bg-[#1a1a1a] border border-[#2a2a2a] rounded-xl overflow-hidden">
-        {#each filteredMods as m}
-          <div class="flex items-center gap-3 px-4 py-2.5 border-b border-[#222] last:border-0 hover:bg-[#1f1f1f]">
+      <div class="bg-[#1a1a1a] border border-[#2a2a2a] rounded-xl overflow-hidden select-none">
+        {#each filteredMods as m, idx (m.file)}
+          {@const picked = !!selectedMods[modKey(m)]}
+          <div
+            class="flex items-center gap-3 px-4 py-2.5 border-b border-[#222] last:border-0 cursor-pointer transition-colors
+              {picked ? 'bg-[#00ff88]/8 hover:bg-[#00ff88]/12' : 'hover:bg-[#1f1f1f]'}"
+            on:click={(e) => toggleSelectMod(m, idx, e)}
+          >
+            <button
+              class="w-5 h-5 rounded-md border flex items-center justify-center shrink-0 transition-colors
+                {picked ? 'bg-[#00ff88] border-[#00ff88] text-black' : 'border-[#3a3a3a] text-transparent hover:border-gray-400'}"
+              on:click|stopPropagation={(e) => toggleSelectMod(m, idx, e)}
+              aria-label={m.name}
+            >
+              <Icon name="check" size={12} />
+            </button>
             {#if m.icon_url && !m.iconFail}
               <img
                 src={m.icon_url}
@@ -526,8 +752,8 @@
             </div>
             <button
               class="toggle-track w-10 h-6 rounded-full shrink-0 {m.enabled ? 'bg-[#00ff88]' : 'bg-[#2a2a2a]'} disabled:opacity-50"
-              disabled={busyFile === m.file}
-              on:click={() => toggleMod(m)}
+              disabled={busyFile === m.file || bulkBusy}
+              on:click|stopPropagation={() => toggleMod(m)}
               aria-label={m.enabled ? $t('instance.disable') : $t('instance.enable')}
               title={m.enabled ? $t('instance.disable') : $t('instance.enable')}
             >
@@ -535,7 +761,8 @@
             </button>
             <button
               class="btn-press text-gray-500 hover:text-red-400 p-1.5"
-              on:click={() => delMod(m)}
+              disabled={bulkBusy}
+              on:click|stopPropagation={() => delMod(m)}
               title={$t('library.delete')}
               aria-label={$t('library.delete')}
             >
@@ -758,4 +985,43 @@
     onClose={() => (editOpen = false)}
     onDelete={() => { editOpen = false; delInstance(); }}
   />
+{/if}
+
+{#if confirmDialog}
+  <div class="fixed inset-0 bg-black/70 backdrop-blur-sm flex items-center justify-center z-50 anim-fade" on:click={() => (confirmDialog = null)}>
+    <div
+      class="anim-modal bg-[#1a1a1a] border rounded-xl p-6 w-96 max-w-[92vw] shadow-2xl
+        {confirmDialog.kind === 'danger' ? 'border-red-500/30' : 'border-[#2a2a2a]'}"
+      on:click|stopPropagation
+    >
+      <div
+        class="mx-auto w-12 h-12 rounded-full flex items-center justify-center mb-4
+          {confirmDialog.kind === 'danger' ? 'bg-red-500/10 text-red-400' : 'bg-[#00ff88]/10 text-[#00ff88]'}"
+      >
+        <Icon name={confirmDialog.kind === 'danger' ? 'trash' : 'refresh'} size={22} />
+      </div>
+      <h3 class="text-white font-bold text-center mb-1">{confirmDialog.title}</h3>
+      {#if confirmDialog.subtitle}
+        <p class="text-gray-300 text-sm text-center font-semibold truncate mb-1">{confirmDialog.subtitle}</p>
+      {/if}
+      {#if confirmDialog.desc}
+        <p class="text-gray-500 text-xs text-center mb-6">{confirmDialog.desc}</p>
+      {/if}
+      <div class="flex gap-2">
+        <button
+          class="btn-press flex-1 px-4 py-2 border border-[#2a2a2a] rounded-xl text-sm text-white hover:border-white"
+          on:click={() => (confirmDialog = null)}
+        >
+          {$t('library.cancel')}
+        </button>
+        <button
+          class="btn-press flex-1 px-4 py-2 rounded-xl text-sm font-semibold
+            {confirmDialog.kind === 'danger' ? 'bg-red-500 text-white hover:bg-red-400' : 'bg-[#00ff88] text-black hover:brightness-110'}"
+          on:click={acceptConfirm}
+        >
+          {confirmDialog.confirmLabel}
+        </button>
+      </div>
+    </div>
+  </div>
 {/if}

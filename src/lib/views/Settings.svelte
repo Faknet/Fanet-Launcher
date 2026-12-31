@@ -1,11 +1,12 @@
 <script>
   import { onMount } from 'svelte';
   import { invoke } from '@tauri-apps/api/core';
+  import { getVersion } from '@tauri-apps/api/app';
   import { lang, langLabels, setLang, t } from '../i18n/index.js';
   import Icon from '../components/Icon.svelte';
   import {
     settings, javas, settingsError, loadSettings, loadJavas, saveSettings,
-    account, logout, loginOpen, theme, reducedMotion, confirmDelete, settingsOpen, showSnapshots
+    account, logout, loginOpen, theme, reducedMotion, confirmDelete, settingsOpen, settingsSection, showSnapshots
   } from '../stores.js';
 
   const langNames = { tr: 'Türkçe', en: 'English (US)', de: 'Deutsch', es: 'Español' };
@@ -14,7 +15,8 @@
     if (e.key === 'Escape') settingsOpen.set(false);
   }
 
-  let section = 'appearance';
+  $: section = $settingsSection;
+  let appVersion = '0.1.4';
   let dataDir = '%APPDATA%/fanet';
   let savedTick = false;
   const isTauri = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
@@ -55,6 +57,7 @@
     draft = { ...$settings };
     await loadJavas();
     if (!isTauri) return;
+    getVersion().then((v) => { if (v) appVersion = v; }).catch(() => {});
     try {
       dataDir = await invoke('get_data_dir');
     } catch {}
@@ -99,7 +102,7 @@
             <button
               class="nav-item w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-sm font-medium
                 {section === it.id ? 'bg-[#00ff88]/15 text-[#00ff88]' : 'text-gray-400 hover:text-white hover:bg-[#1f1f1f]'}"
-              on:click={() => (section = it.id)}
+              on:click={() => settingsSection.set(it.id)}
             >
               <span class="w-6 flex justify-center shrink-0"><Icon name={it.icon} size={17} /></span>
               <span class="truncate">{$t(it.key)}</span>
@@ -112,7 +115,7 @@
       </div>
     {/each}
     <div class="px-3 pt-2 text-[11px] text-gray-600 leading-relaxed">
-      Fanet Launcher 0.1.2<br />Windows x64
+      Fanet Launcher {appVersion}<br />Windows x64
     </div>
   </nav>
 

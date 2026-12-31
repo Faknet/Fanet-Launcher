@@ -3,23 +3,48 @@
   import Sidebar from '$lib/components/Sidebar.svelte';
   import TopBar from '$lib/components/TopBar.svelte';
   import Library from '$lib/views/Library.svelte';
-  import Instance from '$lib/views/Instance.svelte';
-  import Settings from '$lib/views/Settings.svelte';
-  import ComingSoon from '$lib/components/ComingSoon.svelte';
-  import SetupWizard from '$lib/components/SetupWizard.svelte';
-  import CreateInstance from '$lib/components/CreateInstance.svelte';
-  import Mods from '$lib/views/Mods.svelte';
-  import Skin from '$lib/views/Skin.svelte';
-  import Screenshots from '$lib/views/Screenshots.svelte';
-  import Server from '$lib/views/Server.svelte';
   import Icon from '$lib/components/Icon.svelte';
-  import { view, loadProfiles, loadSettings, loadJavas, refreshAuth, settingsOpen, runningIds, mergeProfile, toast, showToast, setupDone, createOpen, serverFocus } from '$lib/stores.js';
+  import { view, loadProfiles, loadSettings, refreshAuth, settingsOpen, runningIds, mergeProfile, toast, showToast, setupDone, createOpen, serverFocus, serverCache, onDlProgress } from '$lib/stores.js';
   import { t } from '$lib/i18n/index.js';
   import { onMount } from 'svelte';
   import { listen } from '@tauri-apps/api/event';
 
+  // Agir gorunumler ve modallar (Three.js/skinview3d, marked/DOMPurify, Sunucu) yalnizca acilinca yuklenir
+  const loaders = {
+    instance: () => import('$lib/views/Instance.svelte'),
+    mods: () => import('$lib/views/Mods.svelte'),
+    skin: () => import('$lib/views/Skin.svelte'),
+    shots: () => import('$lib/views/Screenshots.svelte'),
+    server: () => import('$lib/views/Server.svelte'),
+    settings: () => import('$lib/views/Settings.svelte'),
+    create: () => import('$lib/components/CreateInstance.svelte'),
+    setup: () => import('$lib/components/SetupWizard.svelte'),
+    fallback: () => import('$lib/components/ComingSoon.svelte')
+  };
+
+  let loaded = {};
+  const pending = {};
+
+  function ensure(key) {
+    if (loaded[key] || pending[key] || !loaders[key]) return;
+    pending[key] = true;
+    loaders[key]()
+      .then((mod) => {
+        loaded = { ...loaded, [key]: mod.default };
+      })
+      .catch(() => {
+        delete pending[key];
+      });
+  }
+
+  $: if ($view !== 'library') ensure(loaders[$view] ? $view : 'fallback');
+  $: if ($settingsOpen) ensure('settings');
+  $: if ($createOpen) ensure('create');
+  $: if (!$setupDone) ensure('setup');
+
   onMount(() => {
-    loadProfiles(); loadSettings(); loadJavas(); refreshAuth();
+    loadProfiles(); loadSettings(); refreshAuth();
+    listen('dl-progress', (e) => onDlProgress(e.payload));
     // Oyun kapaninca: "calisiyor" durumunu kaldir, sureyi isle, bildirim goster
     listen('game-exit', (e) => {
       const d = e.payload;
@@ -35,6 +60,11 @@
       if (d.crash) text += `\n${$t(`crash.${d.crash}`)}`;
       showToast(text, d.crash ? 'crash' : 'ok');
     });
+    // Sunucu baska sekmedeyken kapanirsa cache'deki running durumunu guncelle
+    listen('server-exit', (e) => {
+      const sid = e.payload;
+      serverCache.update((c) => c.loaded ? { ...c, running: { ...c.running, [sid]: false } } : c);
+    });
   });
 </script>
 
@@ -49,33 +79,33 @@
       {#if $view === 'library'}
         <Library />
       {:else if $view === 'instance'}
-        <Instance />
+        {#if loaded.instance}<svelte:component this={loaded.instance} />{/if}
       {:else if $view === 'mods'}
-        <Mods />
+        {#if loaded.mods}<svelte:component this={loaded.mods} />{/if}
       {:else if $view === 'skin'}
-        <Skin />
+        {#if loaded.skin}<svelte:component this={loaded.skin} />{/if}
       {:else if $view === 'shots'}
-        <Screenshots />
+        {#if loaded.shots}<svelte:component this={loaded.shots} />{/if}
       {:else if $view === 'server'}
-        <Server />
+        {#if loaded.server}<svelte:component this={loaded.server} />{/if}
       {:else}
-        <ComingSoon />
+        {#if loaded.fallback}<svelte:component this={loaded.fallback} />{/if}
       {/if}
       </main>
     </div>
   </div>
 </div>
 
-{#if $settingsOpen}
-  <Settings />
+{#if $settingsOpen && loaded.settings}
+  <svelte:component this={loaded.settings} />
 {/if}
 
-{#if $createOpen}
-  <CreateInstance />
+{#if $createOpen && loaded.create}
+  <svelte:component this={loaded.create} />
 {/if}
 
-{#if !$setupDone}
-  <SetupWizard />
+{#if !$setupDone && loaded.setup}
+  <svelte:component this={loaded.setup} />
 {/if}
 
 <!-- Toast bildirimi (oyun kapandi / crash) -->

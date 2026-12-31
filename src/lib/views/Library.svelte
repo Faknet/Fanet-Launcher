@@ -1,16 +1,12 @@
 <script>
-  import { onMount } from 'svelte';
   import { invoke } from '@tauri-apps/api/core';
-  import { listen } from '@tauri-apps/api/event';
-  import { profiles, profilesError, removeProfile, account, launchProfile, settings, confirmDelete, openInstance, runningIds, createOpen } from '../stores.js';
+  import { profiles, profilesLoaded, profilesError, removeProfile, account, launchProfile, settings, confirmDelete, openInstance, runningIds, createOpen, installedVersions, instanceDl, checkVersionInstalled, downloadInstance, showToast } from '../stores.js';
   import Icon from '../components/Icon.svelte';
   import ProfileSettings from '../components/ProfileSettings.svelte';
   import OfflineName from '../components/OfflineName.svelte';
   import { t } from '../i18n/index.js';
 
   let settingsId = null;
-  let importing = false;
-  let importProgress = '';
   let exportingId = null;
   let deleteId = null;
   let playId = null;
@@ -19,8 +15,6 @@
   let launchMsg = '';
   let launching = false;
   let installingLoader = false;
-  let dlState = {}; // version -> { phase, done, total }
-  let installed = {}; // version -> true/false
   let query = '';
   let loaderFilter = 'all';
   const isTauri = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
@@ -50,59 +44,22 @@
     return true;
   });
 
-  onMount(async () => {
-    if (!isTauri) return;
-    const un1 = await listen('dl-progress', (e) => {
-      const { version, phase, done, total } = e.payload;
-      dlState = { ...dlState, [version]: { phase, done, total } };
-      if (phase === 'done') installed = { ...installed, [version]: true };
-    });
-    const un2 = await listen('mrpack-progress', (e) => {
-      const [done, total] = e.payload;
-      importProgress = `${done}/${total}`;
-    });
-    return () => { un1(); un2(); };
-  });
-
-  async function importPack() {
-    if (!isTauri || importing) return;
-    importing = true;
-    importProgress = '';
-    try {
-      await invoke('import_mrpack');
-    } catch (e) {
-      if (String(e) !== 'iptal') alert(String(e));
-    } finally {
-      importing = false;
-      importProgress = '';
-    }
-  }
-
   async function exportPack(p) {
     if (!isTauri || exportingId) return;
     exportingId = p.id;
     try {
       const name = await invoke('export_mrpack', { profileId: p.id });
-      alert(`${$t('library.exported')} ${name}`);
+      showToast(`${$t('library.exported')} ${name}`, 'ok');
     } catch (e) {
-      if (String(e) !== 'iptal') alert(String(e));
+      if (String(e) !== 'iptal') showToast(String(e), 'crash');
     } finally {
       exportingId = null;
-      importProgress = '';
     }
   }
 
-  async function refreshStatus(p) {
-    if (!isTauri) return;
-    try {
-      const st = await invoke('install_status', { version: p.version });
-      installed = { ...installed, [p.version]: st.installed };
-    } catch {}
-  }
-
-  $: if ($profiles) {
+  $: if ($profiles && isTauri) {
     $profiles.forEach((p) => {
-      if (!(p.version in installed) && isTauri) refreshStatus(p);
+      checkVersionInstalled(p.version);
     });
   }
 
@@ -149,10 +106,11 @@
   }
 
   async function doLaunch(p, username) {
-    if (!installed[p.version]) {
+    if (!$installedVersions[p.version]) {
       // Kurulum yoksa once indir
       await download(p);
-      if (!installed[p.version]) return;
+      if (!$installedVersions[p.version]) return;
+      p = ($profiles || []).find((x) => x.id === p.id) || p;
     }
     launching = true;
     installingLoader = false;
@@ -188,22 +146,19 @@
   async function download(p) {
     if (!isTauri) return;
     try {
-      // Tam listede arama yapan komut: eski take(100) kesintisine takilmaz
-      const entry = await invoke('resolve_version', { version: p.version });
-      dlState = { ...dlState, [p.version]: { phase: 'client', done: 0, total: 1 } };
-      await invoke('download_minecraft', { version: p.version, manifestUrl: entry.url });
-      installed = { ...installed, [p.version]: true };
+      await downloadInstance(p, { silent: false });
     } catch (e) {
       playId = p.id;
       launchMsg = String(e);
     }
   }
 
-  function dlText(v) {
-    const s = dlState[v];
+  function dlText(s) {
     if (!s) return '';
     if (s.phase === 'done') return '✓';
-    return `${s.phase} ${s.done}/${s.total}`;
+    if (s.phase === 'loader') return `${$t('launch.installing')} (${s.pct}%)`;
+    if (s.phase === 'client') return `client (${s.pct}%)`;
+    return `${s.phase} ${s.done}/${s.total} (${s.pct}%)`;
   }
 </script>
 
@@ -218,19 +173,10 @@
       />
     </div>
     <button
-      class="btn-press px-4 py-2 bg-[#00ff88] text-black rounded-xl text-sm font-bold hover:brightness-110 shrink-0 flex items-center gap-1.5"
+      class="btn-press px-6 min-w-44 py-2 bg-[#00ff88] text-black rounded-xl text-sm font-bold hover:brightness-110 shrink-0 flex items-center justify-center gap-2"
       on:click={() => createOpen.set(true)}
     >
       <Icon name="plus" size={15} /> {$t('library.newInstance')}
-    </button>
-    <button
-      class="btn-press px-4 py-2 border border-[#2a2a2a] rounded-xl text-sm font-semibold text-gray-300 hover:text-white hover:border-[#3a3a3a] shrink-0 flex items-center gap-1.5 disabled:opacity-50"
-      disabled={importing}
-      on:click={importPack}
-      title=".mrpack (Modrinth paketi)"
-    >
-      <Icon name="package" size={15} />
-      {#if importing}{$t('library.importing')} {importProgress}{:else}{$t('library.import')}{/if}
     </button>
   </div>
 
@@ -249,13 +195,19 @@
   {#if $profilesError}
     <p class="text-red-400 text-sm mb-4">{$profilesError}</p>
   {/if}
-  {#if $profiles.length === 0}
+  {#if !$profilesLoaded}
+    <div></div>
+  {:else if $profiles.length === 0}
     <p class="text-gray-500 text-center py-12">{$t('profiles.empty')}</p>
   {:else if filtered.length === 0}
     <p class="text-gray-500 text-center py-12">{$t('library.noMatch')}</p>
   {:else}
     <div class="grid grid-cols-2 md:grid-cols-3 2xl:grid-cols-4 gap-4">
       {#each filtered as p, i (p.id)}
+        {@const dl = $instanceDl[p.id]}
+        {@const isDownloading = dl?.stage === 'downloading'}
+        {@const isMorphing = dl?.stage === 'morphing'}
+        {@const isInstalled = !!$installedVersions[p.version]}
         <div
           class="anim-rise card-lift bg-[#1a1a1a] border border-[#2a2a2a] rounded-xl overflow-hidden hover:border-[#3a3a3a] cursor-pointer"
           style="--d: {Math.min(i, 11) * 35}ms"
@@ -272,22 +224,38 @@
               <div class="text-xs text-gray-400 mt-0.5 mb-2">
                 {p.version} • {p.loader}{#if p.playMinutes > 0} • {fmtPlay(p.playMinutes)}{/if}
               </div>
-              <div class="text-[11px] mb-2.5 flex items-center gap-1.5 {$runningIds[p.id] ? 'text-[#00ff88]' : installed[p.version] ? 'text-[#00ff88]' : 'text-yellow-300'}">
+              <div class="text-[11px] mb-2.5 flex items-center gap-1.5 {$runningIds[p.id] ? 'text-[#00ff88]' : isDownloading ? 'text-yellow-300' : isMorphing || isInstalled ? 'text-[#00ff88]' : 'text-yellow-300'}">
                 {#if $runningIds[p.id]}<span class="w-1.5 h-1.5 rounded-full bg-[#00ff88] animate-pulse shrink-0"></span> {$t('launch.running')}
-                {:else if installed[p.version]}<span class="w-1.5 h-1.5 rounded-full bg-[#00ff88] shrink-0"></span> {$t('launch.installed')}
-                {:else if dlState[p.version]}<span class="w-1.5 h-1.5 rounded-full bg-yellow-300 animate-pulse shrink-0"></span> {dlText(p.version)}
+                {:else if isDownloading}<span class="w-1.5 h-1.5 rounded-full bg-yellow-300 animate-pulse shrink-0"></span> {dlText(dl)}
+                {:else if isMorphing || isInstalled}<span class="w-1.5 h-1.5 rounded-full bg-[#00ff88] shrink-0"></span> {$t('launch.installed')}
                 {:else}<span class="w-1.5 h-1.5 rounded-full bg-gray-600 shrink-0"></span> {$t('launch.notInstalled')}{/if}
               </div>
               <div class="flex gap-1.5" on:click|stopPropagation>
                 <button
-                  class="btn-press flex-1 px-2 py-1.5 bg-white text-black rounded text-xs font-bold hover:bg-[#00ff88] disabled:opacity-50 flex items-center justify-center"
-                  disabled={launching || $runningIds[p.id]}
+                  class="relative flex-1 h-7 px-2 bg-white text-black rounded text-xs font-bold flex items-center justify-center overflow-hidden
+                    {isDownloading || isMorphing ? '!cursor-default' : 'btn-press hover:bg-[#00ff88] disabled:opacity-50'}"
+                  disabled={launching || $runningIds[p.id] || isDownloading || isMorphing}
                   on:click={() => play(p)}
                   aria-label={$t('library.play')}
                 >
-                  <Icon name="play" size={13} />
+                  {#if isDownloading}
+                    <span class="relative w-[82%] h-[6px] rounded-full overflow-hidden">
+                      <span class="absolute inset-0 bg-current opacity-15"></span>
+                      <span
+                        class="relative block h-full rounded-full bg-current transition-[width] duration-300 ease-out"
+                        style="width: {Math.max(6, Math.min(100, dl.pct))}%;"
+                      ></span>
+                    </span>
+                  {:else if isMorphing}
+                    <span class="absolute w-[82%] h-[6px] rounded-full bg-current dl-bar-morph"></span>
+                    <span class="dl-play-morph flex items-center justify-center">
+                      <Icon name="play" size={13} />
+                    </span>
+                  {:else}
+                    <Icon name="play" size={13} />
+                  {/if}
                 </button>
-                {#if !installed[p.version]}
+                {#if !isInstalled && !isDownloading && !isMorphing}
                   <button
                     class="btn-press px-2.5 py-1.5 border border-[#2a2a2a] rounded text-xs text-[#00ff88] hover:border-[#00ff88] flex items-center"
                     on:click={() => download(p)}

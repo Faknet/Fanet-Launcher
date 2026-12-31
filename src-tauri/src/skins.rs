@@ -125,10 +125,8 @@ pub async fn wear_skin(app: tauri::AppHandle, id: String) -> Result<(), String> 
     };
     let bytes = fs::read(skins_dir(&app)?.join(format!("{id}.png")))
         .map_err(|e| format!("dosya okunamadi: {e}"))?;
-    let sess = crate::auth::ensure_fresh_session(&app)
-        .await
-        .ok_or("once Microsoft girisi yapin")?;
-    crate::auth::push_skin_bytes(&sess.mc_token, bytes, &skins[i].variant).await?;
+    let sess = crate::auth::ensure_fresh_session_res(&app).await?;
+    crate::auth::push_skin_with_retry(&app, &sess.mc_token, bytes, &skins[i].variant).await?;
     for s in skins.iter_mut() {
         s.active = s.id == id;
     }
@@ -180,10 +178,8 @@ pub async fn replace_skin(app: tauri::AppHandle, id: String) -> Result<SkinEntry
         .map_err(|e| format!("kaydedilemedi: {e}"))?;
     // Aktifse hemen giydir (gorunum guncellensin)
     if skins[i].active {
-        let sess = crate::auth::ensure_fresh_session(&app)
-            .await
-            .ok_or("once Microsoft girisi yapin")?;
-        crate::auth::push_skin_bytes(&sess.mc_token, bytes, &skins[i].variant).await?;
+        let sess = crate::auth::ensure_fresh_session_res(&app).await?;
+        crate::auth::push_skin_with_retry(&app, &sess.mc_token, bytes, &skins[i].variant).await?;
     }
     Ok(skins[i].clone())
 }

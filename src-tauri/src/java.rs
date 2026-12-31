@@ -31,7 +31,14 @@ fn parse_major(output: &str) -> Option<(String, u32)> {
 }
 
 fn check_java(path: &str) -> Option<JavaInfo> {
-    let out = Command::new(path).arg("-version").output().ok()?;
+    let mut cmd = Command::new(path);
+    cmd.arg("-version");
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x08000000); // CREATE_NO_WINDOW
+    }
+    let out = cmd.output().ok()?;
     let stderr = String::from_utf8_lossy(&out.stderr).to_string();
     let stdout = String::from_utf8_lossy(&out.stdout).to_string();
     let combined = format!("{stderr}\n{stdout}");
@@ -45,7 +52,7 @@ fn check_java(path: &str) -> Option<JavaInfo> {
 
 /// Aday java yollari: PATH + yaygin kurulum klasorleri (Windows).
 fn candidate_paths() -> Vec<String> {
-    let mut v = vec!["java".to_string(), "javaw".to_string()];
+    let mut v = vec!["java".to_string()];
 
     // JAVA_HOME
     if let Ok(home) = std::env::var("JAVA_HOME") {
@@ -78,8 +85,7 @@ fn candidate_paths() -> Vec<String> {
     v
 }
 
-#[tauri::command]
-pub fn detect_java() -> Vec<JavaInfo> {
+fn detect_java_sync() -> Vec<JavaInfo> {
     let mut found = Vec::new();
     let mut seen = std::collections::HashSet::new();
     for cand in candidate_paths() {
@@ -93,6 +99,13 @@ pub fn detect_java() -> Vec<JavaInfo> {
     // En yeni once
     found.sort_by_key(|j| std::cmp::Reverse(j.major));
     found
+}
+
+#[tauri::command]
+pub async fn detect_java() -> Vec<JavaInfo> {
+    tokio::task::spawn_blocking(detect_java_sync)
+        .await
+        .unwrap_or_default()
 }
 
 /// Istenen major surume uygun ilk java'yi sec (orn: MC 1.21 -> 21, 1.20.5+ -> 17/21, eski -> 8/17).
@@ -210,7 +223,7 @@ pub async fn ensure_java_for(
     mc_version: &str,
 ) -> Result<JavaInfo, String> {
     let major = required_major(mc_version);
-    let javas = detect_java();
+    let javas = detect_java().await;
     if let Some(j) = javas
         .iter()
         .find(|j| j.major == major)

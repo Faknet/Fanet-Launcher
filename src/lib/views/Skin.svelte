@@ -69,10 +69,12 @@
   async function wear(id) {
     if (!isTauri || busy) return;
     busy = true;
+    msg = '';
     try {
       await invoke('wear_skin', { id });
       selectedId = id;
       await load();
+      say($t('skin.done'), true);
     } catch (e) {
       say(String(e), false);
     } finally {
@@ -143,11 +145,8 @@
   {:else if $account.type !== 'microsoft'}
     <p class="text-sm text-gray-400">{$t('skin.msOnly')}</p>
   {:else}
-    <div class="flex gap-5 flex-wrap">
+    <div class="flex gap-5 flex-wrap items-start">
       <div class="shrink-0 text-center">
-        {#if $account}
-          <div class="text-sm font-mono text-gray-300 bg-[#1a1a1a] border border-[#2a2a2a] rounded-lg px-3 py-1.5 inline-block mb-2">{$account.name}</div>
-        {/if}
         <div class="bg-[#1a1a1a] border border-[#2a2a2a] rounded-xl overflow-hidden">
           {#if shownUrl}
             <SkinViewer
@@ -178,9 +177,9 @@
         {#if skins.length === 0}
           <p class="text-xs text-gray-500 mb-3">{$t('skin.empty')}</p>
         {/if}
-        <div class="grid grid-cols-2 md:grid-cols-3 gap-3">
+        <div class="flex flex-wrap gap-3">
           <button
-            class="btn-press min-h-44 bg-[#1a1a1a] border border-dashed border-[#3a3a3a] rounded-xl p-4 flex flex-col items-center justify-center gap-1.5 text-gray-400 hover:border-[#00ff88] hover:text-white disabled:opacity-50"
+            class="btn-press w-40 h-44 bg-[#1a1a1a] border border-dashed border-[#3a3a3a] rounded-xl p-4 flex flex-col items-center justify-center gap-1.5 text-gray-400 hover:border-[#00ff88] hover:text-white disabled:opacity-50"
             disabled={busy}
             on:click={addSkin}
           >
@@ -190,14 +189,14 @@
           </button>
           {#each skins as s (s.id)}
             <div
-              class="relative bg-[#1a1a1a] border rounded-xl overflow-hidden group
+              class="relative w-40 h-44 bg-[#1a1a1a] border rounded-xl overflow-hidden group
                 {s.active ? 'border-[#3a3a3a]' : 'border-[#2a2a2a] hover:border-[#3a3a3a]'}"
             >
-              <button class="w-full text-left" on:click={() => wear(s.id)} title={s.variant}>
+              <button class="w-full h-full flex items-center justify-center" on:click={() => wear(s.id)} title={s.variant}>
                 {#if paths[s.id]}
-                  <SkinViewer skin={paths[s.id]} model={s.variant === 'slim' ? 'slim' : 'default'} width={140} height={170} />
+                  <SkinViewer skin={paths[s.id]} model={s.variant === 'slim' ? 'slim' : 'default'} width={156} height={172} interactive={false} />
                 {:else}
-                  <div class="w-full h-40 flex items-center justify-center text-gray-600 text-xs">…</div>
+                  <div class="w-full h-full flex items-center justify-center text-gray-600 text-xs">…</div>
                 {/if}
               </button>
               {#if s.active}

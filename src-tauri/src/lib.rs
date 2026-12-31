@@ -8,6 +8,7 @@ pub mod instance;
 pub mod java;
 pub mod loader;
 pub mod launcher;
+pub mod launcher_import;
 pub mod minecraft;
 pub mod modsearch;
 pub mod mrpack;
@@ -332,6 +333,7 @@ pub fn run() {
             modsearch::download_mod,
             modsearch::install_shaders,
             mrpack::import_mrpack,
+            mrpack::install_modrinth_modpack,
             mrpack::export_mrpack,
             skins::list_skins,
             skins::add_skin,
@@ -341,6 +343,7 @@ pub fn run() {
             skins::set_skin_variant,
             skins::skin_image,
             server::list_servers,
+            server::list_servers_overview,
             server::create_server,
             server::download_server,
             server::server_eula,
@@ -375,6 +378,8 @@ pub fn run() {
             instance::list_backups,
             instance::restore_backup,
             loader::install_loader,
+            launcher_import::scan_launchers,
+            launcher_import::import_launcher_profile,
             tray::set_tray_lang
         ])
         .run(tauri::generate_context!())

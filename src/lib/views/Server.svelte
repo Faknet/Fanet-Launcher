@@ -1,8 +1,9 @@
 <script>
   import { onMount, tick } from 'svelte';
+  import { get } from 'svelte/store';
   import { invoke } from '@tauri-apps/api/core';
   import { listen } from '@tauri-apps/api/event';
-  import { serverFocus, serverBackReq, reducedMotion } from '../stores.js';
+  import { serverFocus, serverBackReq, serverCache, reducedMotion } from '../stores.js';
   import { openUrl } from '@tauri-apps/plugin-opener';
   import { t } from '../i18n/index.js';
   import Icon from '../components/Icon.svelte';
@@ -10,13 +11,16 @@
 
   const isTauri = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
 
-  let servers = [];
-  let running = {}; // id -> true
-  let installed = {}; // id -> true
-  let eulas = {}; // id -> true
-  let addrs = {}; // id -> adres
-  let stats = {}; // id -> {ram_mb, cpu, players}
-  let icons = {}; // id -> data URI
+  const init = get(serverCache);
+  let loaded = init.loaded || !isTauri;
+  let wasCached = init.loaded;
+  let servers = init.servers;
+  let running = init.running; // id -> true
+  let installed = init.installed; // id -> true
+  let eulas = init.eulas; // id -> true
+  let addrs = init.addrs; // id -> adres
+  let stats = init.stats; // id -> {ram_mb, cpu, players}
+  let icons = init.icons; // id -> data URI
   let layout = 'cards'; // | rows
   let sq = '';
   let sortBy = 'name'; // | status
@@ -98,25 +102,40 @@
   async function load() {
     if (!isTauri) return;
     try {
-      servers = await invoke('list_servers');
+      const items = await invoke('list_servers_overview');
+      const nextServers = [];
+      const r = {}, ins = {}, eu = {}, ad = {}, st = {}, ic = {};
+      for (const item of items) {
+        const s = item.server;
+        nextServers.push(s);
+        r[s.id] = item.running;
+        ins[s.id] = item.installed;
+        eu[s.id] = item.eula;
+        ad[s.id] = item.address;
+        st[s.id] = item.stats;
+        ic[s.id] = item.icon;
+      }
+      servers = nextServers;
+      running = r;
+      installed = ins;
+      eulas = eu;
+      addrs = ad;
+      stats = st;
+      icons = ic;
+      loaded = true;
+      serverCache.set({ loaded: true, servers: nextServers, running: r, installed: ins, eulas: eu, addrs: ad, stats: st, icons: ic });
+      // Calisan sunucu varsa canli CPU istatistigini arka planda guncelle (kartlari bloklamaz)
+      for (const s of nextServers) {
+        if (r[s.id]) {
+          invoke('server_stats', { id: s.id }).then((live) => {
+            stats = { ...stats, [s.id]: live };
+            serverCache.update((c) => ({ ...c, stats: { ...c.stats, [s.id]: live } }));
+          }).catch(() => {});
+        }
+      }
     } catch {
-      servers = [];
+      loaded = true;
     }
-    const r = {}, ins = {}, eu = {}, ad = {}, st = {}, ic = {};
-    for (const s of servers) {
-      try { r[s.id] = await invoke('server_running', { id: s.id }); } catch {}
-      try { ins[s.id] = await invoke('server_installed', { id: s.id }); } catch {}
-      try { eu[s.id] = await invoke('server_eula', { id: s.id }); } catch {}
-      try { ad[s.id] = await invoke('server_address', { id: s.id }); } catch {}
-      try { st[s.id] = await invoke('server_stats', { id: s.id }); } catch {}
-      try { ic[s.id] = await invoke('server_icon', { id: s.id }); } catch {}
-    }
-    running = r;
-    installed = ins;
-    eulas = eu;
-    addrs = ad;
-    stats = st;
-    icons = ic;
   }
 
   async function wizardDone(p) {
@@ -340,6 +359,7 @@
     try {
       await invoke('server_save_file', { id: s.id, path: 'server.properties', content });
       say($t('settings.saved'));
+      load();
     } catch (e) {
       say(String(e), false);
     }
@@ -449,7 +469,7 @@
     clearTimeout(morphTimer);
     openId = s.id;
     logLines = [];
-    detailAddr = '';
+    detailAddr = addrs[s.id] || '';
     detailTab = 'console';
     filePath = '';
     editFile = null;
@@ -542,7 +562,24 @@
 
   onMount(() => {
     if (!isTauri) return;
-    load();
+    if (!loaded) {
+      load();
+    } else {
+      // Cache hazir: sadece calisan sunucu varsa canli istatistigi sessizce yenile
+      for (const s of servers) {
+        if (running[s.id]) {
+          invoke('server_stats', { id: s.id }).then((live) => {
+            stats = { ...stats, [s.id]: live };
+            running = { ...running, [s.id]: live.running };
+            serverCache.update((c) => ({
+              ...c,
+              stats: { ...c.stats, [s.id]: live },
+              running: { ...c.running, [s.id]: live.running }
+            }));
+          }).catch(() => {});
+        }
+      }
+    }
     const unBack = serverBackReq.subscribe(() => {
       if (openId) goBack();
     });
@@ -554,8 +591,7 @@
         logLines = [...logLines.slice(-400), line];
         if (logBox) logBox.scrollTop = logBox.scrollHeight;
       });
-      un2 = await listen('server-exit', (e) => {
-        if (e.payload !== openId) return;
+      un2 = await listen('server-exit', () => {
         load();
       });
     })();
@@ -939,7 +975,9 @@
       {/if}
     {/if}
 
-    {#if servers.length === 0}
+    {#if !loaded}
+      <div></div>
+    {:else if servers.length === 0}
       <div class="bg-[#1a1a1a] border border-[#2a2a2a] rounded-xl p-10 text-center">
         <div class="mx-auto w-14 h-14 rounded bg-[#2a2a2a] text-gray-500 flex items-center justify-center mb-4">
           <Icon name="database" size={26} />
@@ -966,7 +1004,7 @@
       <div class="grid grid-cols-1 xl:grid-cols-2 2xl:grid-cols-3 gap-4">
         {#each visibleServers as s, i (s.id)}
           {@const st = stats[s.id]}
-          <div data-server-card={s.id} class="anim-rise bg-[#1a1a1a] border border-[#2a2a2a] rounded-xl overflow-hidden hover:border-[#3a3a3a] transition-colors {morph?.dir === 'in' && morphId === s.id ? 'opacity-0' : ''}" style="--d: {Math.min(i, 11) * 35}ms">
+          <div data-server-card={s.id} class="{wasCached ? '' : 'anim-rise '}bg-[#1a1a1a] border border-[#2a2a2a] rounded-xl overflow-hidden hover:border-[#3a3a3a] transition-colors {morph?.dir === 'in' && morphId === s.id ? 'opacity-0' : ''}" style={wasCached ? '' : `--d: ${Math.min(i, 11) * 35}ms`}>
             <button class="w-full h-28 flex items-center justify-center" style="background: {tileFor(s.id)}" on:click={(e) => openDetail(s, e)} aria-label={s.name}>
               {#if icons[s.id]}
                 <img src={icons[s.id]} alt={s.name} class="w-16 h-16 rounded-xl shadow-xl border border-white/15 object-cover [image-rendering:pixelated]" />

@@ -82,6 +82,7 @@ pub struct DlProgress {
     pub phase: String,
     pub done: usize,
     pub total: usize,
+    pub pct: u8,
 }
 
 pub fn fanet_root(app: &tauri::AppHandle) -> Result<PathBuf, String> {
@@ -444,7 +445,10 @@ pub(crate) fn copy_capped<R: std::io::Read, W: std::io::Write>(
     Ok(())
 }
 
-async fn dl_to(url: &str, dest: &PathBuf) -> Result<(), String> {
+async fn dl_to_with<F>(url: &str, dest: &PathBuf, mut on_chunk: F) -> Result<(), String>
+where
+    F: FnMut(u64),
+{
     use tokio::io::AsyncWriteExt;
     let mut resp = http()
         .get(url)
@@ -483,9 +487,37 @@ async fn dl_to(url: &str, dest: &PathBuf) -> Result<(), String> {
         f.write_all(&chunk)
             .await
             .map_err(|e| format!("dosya yazilamadi: {e}"))?;
+        on_chunk(written);
     }
     f.flush().await.map_err(|e| format!("dosya yazilamadi: {e}"))?;
     Ok(())
+}
+
+async fn dl_to(url: &str, dest: &PathBuf) -> Result<(), String> {
+    dl_to_with(url, dest, |_| {}).await
+}
+
+async fn dl_retry_with<F>(url: &str, dest: &PathBuf, mut on_chunk: F) -> Result<(), String>
+where
+    F: FnMut(u64),
+{
+    if !(url.starts_with("http://") || url.starts_with("https://")) {
+        return Err("yalnizca http(s) indirilebilir".into());
+    }
+    let mut last = String::new();
+    for attempt in 1..=5u64 {
+        match dl_to_with(url, dest, &mut on_chunk).await {
+            Ok(_) => return Ok(()),
+            Err(e) => {
+                last = e;
+                let _ = fs::remove_file(dest);
+                if attempt < 5 {
+                    tokio::time::sleep(std::time::Duration::from_secs(1 << (attempt - 1))).await;
+                }
+            }
+        }
+    }
+    Err(format!("5 denemede basarisiz: {last}"))
 }
 
 /// 5 denemeli indirme: CDN kopmalari / zaman asimlari icin. Denemeler arasi
@@ -562,7 +594,7 @@ async fn dl_asset(hash: &str, dest: &PathBuf) -> Result<(), String> {
 }
 
 
-fn emit(app: &tauri::AppHandle, version: &str, phase: &str, done: usize, total: usize) {
+fn emit(app: &tauri::AppHandle, version: &str, phase: &str, done: usize, total: usize, pct: u8) {
     let _ = app.emit(
         "dl-progress",
         DlProgress {
@@ -570,8 +602,16 @@ fn emit(app: &tauri::AppHandle, version: &str, phase: &str, done: usize, total: 
             phase: phase.to_string(),
             done,
             total,
+            pct,
         },
     );
+}
+
+fn byte_pct(done: u64, total: u64) -> u8 {
+    if total == 0 {
+        return 99;
+    }
+    ((done.saturating_mul(100)) / total).min(99) as u8
 }
 
 fn extract_natives(zip_path: &PathBuf, out_dir: &PathBuf, exclude: &[String]) -> Result<(), String> {
@@ -670,24 +710,16 @@ pub async fn download_minecraft(
     }
 
     let pkg = fetch_package(&manifest_url).await?;
-    emit(&app, &version, "client", 0, 1);
+    emit(&app, &version, "client", 0, 1, 2);
 
-    // 1) client jar
-    if !file_valid(&jar_path, &pkg.downloads.client.sha1, pkg.downloads.client.size) {
-        dl_retry(&pkg.downloads.client.url, &jar_path).await?;
-        if sha1_of(&jar_path).as_deref() != Some(pkg.downloads.client.sha1.as_str()) {
-            let _ = fs::remove_file(&jar_path);
-            return Err("client SHA1 uyusmuyor".into());
-        }
-    }
-    // Paket json'unu sakla (launcher classpath icin okuyacak)
-    let _ = fs::write(
-        vdir.join(format!("{version}.json")),
-        serde_json::to_string_pretty(&pkg).unwrap_or_default(),
-    );
-    emit(&app, &version, "client", 1, 1);
+    // Indirme oncesi eksik dosya ve toplam byte hesabini yap (gercek oranli bar, sifir ekstra is)
+    let need_client = !file_valid(&jar_path, &pkg.downloads.client.sha1, pkg.downloads.client.size);
+    let client_bytes = if need_client {
+        pkg.downloads.client.size.max(1)
+    } else {
+        0
+    };
 
-    // 2) libraries
     let natives_dir = vdir.join("natives");
     fs::create_dir_all(&natives_dir).map(|_| ()).unwrap_or(());
     let mut needed: Vec<(PathBuf, LibArtifact)> = Vec::new();
@@ -754,6 +786,50 @@ pub async fn download_minecraft(
         }
     }
 
+    let (objects_dir, missing_assets) = plan_missing_assets(&app, &pkg.asset_index).await?;
+    let libs_bytes: u64 = needed.iter().map(|(_, a)| a.size.max(1)).sum::<u64>()
+        + native_zips.iter().map(|(_, a, _)| a.size.max(1)).sum::<u64>();
+    let assets_bytes: u64 = missing_assets.iter().map(|o| o.size.max(1)).sum();
+    let total_bytes = (client_bytes + libs_bytes + assets_bytes).max(1);
+    let mut done_bytes = 0u64;
+
+    // 1) client jar (100 ms throttle ile gercek byte akisi)
+    if need_client {
+        let mut last_emit = std::time::Instant::now()
+            .checked_sub(std::time::Duration::from_millis(200))
+            .unwrap_or_else(std::time::Instant::now);
+        let mut last_pct = 0u8;
+        dl_retry_with(&pkg.downloads.client.url, &jar_path, |written| {
+            let cur = done_bytes + written.min(client_bytes);
+            let p = byte_pct(cur, total_bytes);
+            if p != last_pct && last_emit.elapsed() >= std::time::Duration::from_millis(100) {
+                last_pct = p;
+                last_emit = std::time::Instant::now();
+                emit(&app, &version, "client", p as usize, 100, p);
+            }
+        })
+        .await?;
+        if sha1_of(&jar_path).as_deref() != Some(pkg.downloads.client.sha1.as_str()) {
+            let _ = fs::remove_file(&jar_path);
+            return Err("client SHA1 uyusmuyor".into());
+        }
+        done_bytes += client_bytes;
+        emit(
+            &app,
+            &version,
+            "client",
+            1,
+            1,
+            byte_pct(done_bytes, total_bytes),
+        );
+    }
+    // Paket json'unu sakla (launcher classpath icin okuyacak)
+    let _ = fs::write(
+        vdir.join(format!("{version}.json")),
+        serde_json::to_string_pretty(&pkg).unwrap_or_default(),
+    );
+
+    // 2) libraries + natives
     let total = needed.len() + native_zips.len();
     let mut done = 0usize;
     for (dest, art) in needed {
@@ -762,7 +838,15 @@ pub async fn download_minecraft(
             return Err(format!("kutuphane bozuk: {}", art.path));
         }
         done += 1;
-        emit(&app, &version, "libraries", done, total.max(1));
+        done_bytes += art.size.max(1);
+        emit(
+            &app,
+            &version,
+            "libraries",
+            done,
+            total.max(1),
+            byte_pct(done_bytes, total_bytes),
+        );
     }
     for (dest, art, exclude) in native_zips {
         dl_retry(&art.url, &dest).await?;
@@ -771,16 +855,32 @@ pub async fn download_minecraft(
         }
         extract_natives(&dest, &natives_dir, &exclude)?;
         done += 1;
-        emit(&app, &version, "natives", done, total.max(1));
+        done_bytes += art.size.max(1);
+        emit(
+            &app,
+            &version,
+            "natives",
+            done,
+            total.max(1),
+            byte_pct(done_bytes, total_bytes),
+        );
     }
 
     // 3) assets
-    emit(&app, &version, "assets", 0, 1);
-    ensure_assets(&app, &pkg.asset_index, &version).await?;
-    emit(&app, &version, "assets", 1, 1);
+    if !missing_assets.is_empty() {
+        download_missing_assets(
+            &app,
+            objects_dir,
+            missing_assets,
+            &version,
+            done_bytes,
+            total_bytes,
+        )
+        .await?;
+    }
 
     let _ = fs::write(&marker, format!("{} ok", pkg.id));
-    emit(&app, &version, "done", 1, 1);
+    emit(&app, &version, "done", 1, 1, 100);
 
     Ok(InstallStatus {
         version,
@@ -803,7 +903,10 @@ struct AssetObj {
     size: u64,
 }
 
-async fn ensure_assets(app: &tauri::AppHandle, ref_: &AssetIndexRef, version: &str) -> Result<(), String> {
+async fn plan_missing_assets(
+    app: &tauri::AppHandle,
+    ref_: &AssetIndexRef,
+) -> Result<(PathBuf, Vec<AssetObj>), String> {
     let assets = assets_dir(app)?;
     let idx_dir = assets.join("indexes");
     fs::create_dir_all(&idx_dir).map_err(|e| format!("assets klasoru: {e}"))?;
@@ -832,13 +935,26 @@ async fn ensure_assets(app: &tauri::AppHandle, ref_: &AssetIndexRef, version: &s
         })
         .cloned()
         .collect();
+    Ok((objects_dir, missing))
+}
+
+async fn download_missing_assets(
+    app: &tauri::AppHandle,
+    objects_dir: PathBuf,
+    missing: Vec<AssetObj>,
+    version: &str,
+    base_bytes: u64,
+    total_bytes: u64,
+) -> Result<(), String> {
+    use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
     let total = missing.len();
     let emit_version = version.to_string();
 
     // 8 paralel is + retry: resources.download CDN'i tek sira 600+ dosyada
     // hem cok yavas hem tek kesinti tum kurulumu patlatiyordu.
     let sem = Arc::new(tokio::sync::Semaphore::new(8));
-    let counter = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let counter = Arc::new(AtomicUsize::new(0));
+    let bytes_acc = Arc::new(AtomicU64::new(base_bytes));
     let mut set = tokio::task::JoinSet::new();
 
     for obj in missing {
@@ -846,12 +962,22 @@ async fn ensure_assets(app: &tauri::AppHandle, ref_: &AssetIndexRef, version: &s
         let app = app.clone();
         let emit_version = emit_version.clone();
         let counter = counter.clone();
+        let bytes_acc = bytes_acc.clone();
         let dest = objects_dir.join(&obj.hash[..2]).join(&obj.hash);
+        let sz = obj.size.max(1);
         set.spawn(async move {
             let res = dl_asset(&obj.hash, &dest).await;
-            let done = counter.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
-            if done % 10 == 0 || done == total {
-                emit(&app, &emit_version, "assets", done, total.max(1));
+            let done = counter.fetch_add(1, Ordering::Relaxed) + 1;
+            let cur_bytes = bytes_acc.fetch_add(sz, Ordering::Relaxed) + sz;
+            if done % 4 == 0 || done == total {
+                emit(
+                    &app,
+                    &emit_version,
+                    "assets",
+                    done,
+                    total.max(1),
+                    byte_pct(cur_bytes, total_bytes),
+                );
             }
             drop(permit);
             res

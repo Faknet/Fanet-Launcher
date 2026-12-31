@@ -1,8 +1,11 @@
 <script>
   import { onMount, tick } from 'svelte';
-  import { view, settingsOpen, serverFocus, reducedMotion } from '../stores.js';
+  import { getVersion } from '@tauri-apps/api/app';
+  import { view, openSettings, serverFocus, reducedMotion } from '../stores.js';
   import { t } from '../i18n/index.js';
   import Icon from './Icon.svelte';
+
+  let appVersion = '0.1.4';
 
   const items = [
     { id: 'library', icon: 'play', label: 'nav.library', ready: true },
@@ -42,16 +45,15 @@
     ? 'opacity:0;'
     : `top:${pill.top}px;bottom:${pill.bottom}px;transition:top ${topTr}, bottom ${botTr};`;
 
-  $: topShutterStyle = !pill.ready
-    ? 'height:100%;'
-    : `height:${pill.top}px;transition:height ${topTr};`;
-
-  $: botShutterStyle = !pill.ready
-    ? 'height:100%;'
-    : `height:${pill.bottom}px;transition:height ${botTr};`;
+  $: barCounterStyle = !pill.ready
+    ? 'top:0px;'
+    : `top:${-pill.top}px;transition:top ${topTr};`;
 
   onMount(() => {
     tick().then(() => updatePill(activeId, false));
+    if (typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window) {
+      getVersion().then((v) => { if (v) appVersion = v; }).catch(() => {});
+    }
   });
 
   function go(id) {
@@ -68,18 +70,18 @@
       style={bgStyle}
     ></span>
 
-    <!-- Sol kenar yesil cubuklari: yalnizca gri hapin kapladigi aralikta gozukur -->
-    <div class="pointer-events-none absolute left-0 inset-y-0 w-1.5 overflow-hidden">
-      {#each items as item, idx}
-        {#if item.id === activeId}
-          <span
-            class="absolute left-0 w-1 h-6 rounded-r bg-[#00ff88]"
-            style="top: {idx * 50 + 10}px;"
-          ></span>
-        {/if}
-      {/each}
-      <span class="absolute left-0 top-0 w-1.5 bg-[#050505]" style={topShutterStyle}></span>
-      <span class="absolute left-0 bottom-0 w-1.5 bg-[#050505]" style={botShutterStyle}></span>
+    <!-- Sol kenar yesil cubugu: seffaf clip penceresi (opak arka plan kullanmadan gri hapla birebir acilir) -->
+    <div class="pointer-events-none absolute left-0 w-1.5 overflow-hidden" style={bgStyle}>
+      <div class="absolute inset-x-0" style={barCounterStyle}>
+        {#each items as item, idx}
+          {#if item.id === activeId}
+            <span
+              class="absolute left-0 w-1 h-6 rounded-r bg-[#00ff88]"
+              style="top: {idx * 50 + 10}px;"
+            ></span>
+          {/if}
+        {/each}
+      </div>
     </div>
 
     {#each items as item}
@@ -103,12 +105,12 @@
   <div class="flex-1"></div>
   <button
     class="nav-item btn-press relative w-11 h-11 rounded-xl transition-colors flex items-center justify-center text-gray-500 hover:text-white hover:bg-[#1f1f1f]"
-    on:click={() => settingsOpen.set(true)}
+    on:click={() => openSettings('appearance')}
   >
     <Icon name="gear" size={20} />
     {#if !$serverFocus}
       <span class="nav-tip whitespace-nowrap px-2.5 py-1.5 rounded-lg bg-[#222] border border-[#333] text-xs font-semibold text-gray-200 shadow-2xl">{$t('nav.settings')}</span>
     {/if}
   </button>
-  <div class="text-[10px] text-gray-600 mt-1">v0.1.2</div>
+  <div class="text-[10px] text-gray-600 mt-1">v{appVersion}</div>
 </aside>
